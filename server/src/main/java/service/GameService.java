@@ -64,6 +64,19 @@ public class GameService {
         }
     }
 
+    public AuthorizedGame authorizeGame(String authToken, Integer gameID)
+            throws UnauthorizedException, BadRequestException, DataAccessException {
+        AuthData auth = validateAuth(authToken);
+        if (gameID == null || gameID <= 0) {
+            throw new BadRequestException();
+        }
+        GameData game = gameDAO.getGame(gameID);
+        if (game == null) {
+            throw new BadRequestException();
+        }
+        return new AuthorizedGame(auth, game);
+    }
+
     private AuthData validateAuth(String authToken) throws UnauthorizedException, DataAccessException {
         if (authToken == null || authToken.isBlank()) {
             throw new UnauthorizedException();
@@ -73,5 +86,8 @@ public class GameService {
             throw new UnauthorizedException();
         }
         return auth;
+    }
+
+    public record AuthorizedGame(AuthData auth, GameData game) {
     }
 }

@@ -16,6 +16,8 @@ import service.ClearService;
 import service.GameService;
 import service.UnauthorizedException;
 import service.UserService;
+import server.websocket.ConnectionManager;
+import server.websocket.WebSocketHandler;
 
 import java.util.Map;
 
@@ -53,6 +55,10 @@ public class Server {
         app.post("/game", gameHandler::handleCreateGame);
         app.get("/game", gameHandler::handleListGames);
         app.put("/game", gameHandler::handleJoinGame);
+
+        ConnectionManager connectionManager = new ConnectionManager();
+        WebSocketHandler webSocketHandler = new WebSocketHandler(gameService, connectionManager);
+        app.ws("/ws", webSocketHandler::configure);
 
         app.exception(BadRequestException.class, (exception, context) -> sendError(exception, context, 400));
         app.exception(UnauthorizedException.class, (exception, context) -> sendError(exception, context, 401));
