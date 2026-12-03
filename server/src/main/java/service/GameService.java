@@ -1,6 +1,12 @@
 package service;
 
 import chess.ChessGame;
+import chess.ChessGame.TeamColor;
+import chess.ChessMove;
+import chess.ChessPiece;
+import chess.ChessPiece.PieceType;
+import chess.ChessPosition;
+import chess.InvalidMoveException;
 import dataaccess.AuthDAO;
 import dataaccess.DataAccessException;
 import dataaccess.GameDAO;
@@ -87,6 +93,37 @@ public class GameService {
         }
     }
 
+    public MoveResult makeMove(String authToken, Integer gameID, ChessMove move)
+            throws UnauthorizedException, BadRequestException, InvalidMoveException, DataAccessException {
+        AuthData auth = validateAuth(authToken);
+        if (gameID == null || gameID <= 0) {
+            throw new BadRequestException();
+        }
+        validateMoveSyntax(move);
+
+        synchronized (gameDAO) {
+            GameData stored = requireGame(gameID);
+            ChessPiece movingPiece = validateMoveAuthority(stored, auth.username(), move);
+
+            TeamColor moverColor = stored.game().getTeamTurn();
+            ChessGame updatedChessGame = new ChessGame(stored.game());
+            updatedChessGame.makeMove(move);
+
+            GameData updatedData = new GameData(
+                    stored.gameID(), stored.whiteUsername(), stored.blackUsername(), stored.gameName(), updatedChessGame);
+            gameDAO.updateGame(updatedData);
+
+            TeamColor defendingColor = updatedChessGame.getTeamTurn();
+            String defendingUser = defendingColor == TeamColor.WHITE
+                    ? updatedData.whiteUsername()
+                    : updatedData.blackUsername();
+            MoveStatus status = evaluateMoveStatus(updatedChessGame, defendingColor);
+            return new MoveResult(
+                    auth.username(), moverColor, movingPiece, move, updatedData,
+                    new ChessGame(updatedChessGame), status, defendingColor, defendingUser);
+        }
+    }
+
     public PlayerRole roleForUser(GameData game, String username) {
         boolean isWhite = username.equals(game.whiteUsername());
         boolean isBlack = username.equals(game.blackUsername());
@@ -113,6 +150,68 @@ public class GameService {
         return game;
     }
 
+    private void validateMoveSyntax(ChessMove move) throws InvalidMoveException {
+        if (move == null || move.getStartPosition() == null || move.getEndPosition() == null) {
+            throw new InvalidMoveException("Move start and end positions are required.");
+        }
+        if (!isSquareOnBoard(move.getStartPosition()) || !isSquareOnBoard(move.getEndPosition())) {
+            throw new InvalidMoveException("Move positions must be between 1 and 8.");
+        }
+        PieceType promotion = move.getPromotionPiece();
+        if (promotion == PieceType.KING || promotion == PieceType.PAWN) {
+            throw new InvalidMoveException("Invalid promotion piece.");
+        }
+    }
+
+    private boolean isSquareOnBoard(ChessPosition position) {
+        return position.getRow() >= 1 && position.getRow() <= 8
+                && position.getColumn() >= 1 && position.getColumn() <= 8;
+    }
+
+    private ChessPiece validateMoveAuthority(GameData stored, String username, ChessMove move)
+            throws InvalidMoveException {
+        if (roleForUser(stored, username) == PlayerRole.OBSERVER) {
+            throw new InvalidMoveException("Observers cannot make moves.");
+        }
+        ChessGame currentGame = stored.game();
+        if (isGameCompleted(currentGame)) {
+            throw new InvalidMoveException("The game is already over.");
+        }
+        TeamColor activeTurn = currentGame.getTeamTurn();
+        String expectedPlayer = activeTurn == TeamColor.WHITE ? stored.whiteUsername() : stored.blackUsername();
+        if (!username.equals(expectedPlayer)) {
+            throw new InvalidMoveException("It is not your turn.");
+        }
+        ChessPiece piece = currentGame.getBoard().getPiece(move.getStartPosition());
+        if (piece == null) {
+            throw new InvalidMoveException("No piece at start position.");
+        }
+        if (piece.getTeamColor() != activeTurn) {
+            throw new InvalidMoveException("Cannot move opponent's piece.");
+        }
+        return piece;
+    }
+
+    private boolean isGameCompleted(ChessGame game) {
+        return game.isInCheckmate(TeamColor.WHITE)
+                || game.isInCheckmate(TeamColor.BLACK)
+                || game.isInStalemate(TeamColor.WHITE)
+                || game.isInStalemate(TeamColor.BLACK);
+    }
+
+    private MoveStatus evaluateMoveStatus(ChessGame game, TeamColor defendingColor) {
+        if (game.isInCheckmate(defendingColor)) {
+            return MoveStatus.CHECKMATE;
+        }
+        if (game.isInStalemate(defendingColor)) {
+            return MoveStatus.STALEMATE;
+        }
+        if (game.isInCheck(defendingColor)) {
+            return MoveStatus.CHECK;
+        }
+        return MoveStatus.NONE;
+    }
+
     private AuthData validateAuth(String authToken) throws UnauthorizedException, DataAccessException {
         if (authToken == null || authToken.isBlank()) {
             throw new UnauthorizedException();
@@ -131,9 +230,28 @@ public class GameService {
         OBSERVER
     }
 
+    public enum MoveStatus {
+        NONE,
+        CHECK,
+        CHECKMATE,
+        STALEMATE
+    }
+
     public record AuthorizedGame(AuthData auth, GameData game) {
     }
 
     public record ConnectedGame(AuthData auth, GameData game, PlayerRole role, ChessGame gameSnapshot) {
+    }
+
+    public record MoveResult(
+            String moverUsername,
+            TeamColor moverColor,
+            ChessPiece movedPiece,
+            ChessMove move,
+            GameData game,
+            ChessGame gameSnapshot,
+            MoveStatus status,
+            TeamColor defendingColor,
+            String defendingUsername) {
     }
 }
