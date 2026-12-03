@@ -112,8 +112,18 @@ public class WebSocketHandler {
         }
         switch (command.getCommandType()) {
             case MAKE_MOVE -> handleMakeMove(context, (MakeMoveCommand) command);
+            case LEAVE -> handleLeave(context, command);
             default -> sendError(context, "Error: " + command.getCommandType() + " is not implemented yet.");
         }
+    }
+
+    private void handleLeave(WsMessageContext context, UserGameCommand command)
+            throws UnauthorizedException, BadRequestException, DataAccessException {
+        GameService.LeaveResult result = gameService.leaveGame(command.getAuthToken(), command.getGameID());
+        connections.leaveSession(
+                result.gameID(),
+                context.sessionId(),
+                new NotificationMessage(result.username() + " left the game."));
     }
 
     private void handleMakeMove(WsMessageContext context, MakeMoveCommand command)

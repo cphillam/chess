@@ -124,6 +124,26 @@ public class GameService {
         }
     }
 
+    public LeaveResult leaveGame(String authToken, Integer gameID)
+            throws UnauthorizedException, BadRequestException, DataAccessException {
+        AuthData auth = validateAuth(authToken);
+        if (gameID == null || gameID <= 0) {
+            throw new BadRequestException();
+        }
+        synchronized (gameDAO) {
+            GameData stored = requireGame(gameID);
+            String username = auth.username();
+            PlayerRole role = roleForUser(stored, username);
+            if (role != PlayerRole.OBSERVER) {
+                String updatedWhite = username.equals(stored.whiteUsername()) ? null : stored.whiteUsername();
+                String updatedBlack = username.equals(stored.blackUsername()) ? null : stored.blackUsername();
+                gameDAO.updateGame(new GameData(
+                        stored.gameID(), updatedWhite, updatedBlack, stored.gameName(), stored.game()));
+            }
+            return new LeaveResult(username, role, stored.gameID());
+        }
+    }
+
     public PlayerRole roleForUser(GameData game, String username) {
         boolean isWhite = username.equals(game.whiteUsername());
         boolean isBlack = username.equals(game.blackUsername());
@@ -253,5 +273,8 @@ public class GameService {
             MoveStatus status,
             TeamColor defendingColor,
             String defendingUsername) {
+    }
+
+    public record LeaveResult(String username, PlayerRole previousRole, int gameID) {
     }
 }

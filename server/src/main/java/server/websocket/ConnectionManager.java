@@ -69,6 +69,21 @@ public class ConnectionManager {
     }
 
     /**
+     * Removes a departing session from {@code gameID} and broadcasts its departure notification
+     * to the remaining participants under that game's broadcast lock.
+     */
+    public void leaveSession(int gameID, String sessionId, ServerMessage leaveNotification) {
+        String payload = leaveNotification == null ? null : WebSocketJson.toJson(leaveNotification);
+        Object lock = gameBroadcastLocks.computeIfAbsent(gameID, ignored -> new Object());
+        synchronized (lock) {
+            remove(sessionId);
+            if (payload != null) {
+                broadcastSnapshot(gameID, sessionId, List.of(payload));
+            }
+        }
+    }
+
+    /**
      * Returns whether the given session is currently subscribed to the specified game.
      */
     public boolean isConnected(int gameID, String sessionId) {

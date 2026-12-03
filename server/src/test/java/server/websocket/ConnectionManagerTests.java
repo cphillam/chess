@@ -106,6 +106,25 @@ public class ConnectionManagerTests {
     }
 
     @Test
+    public void leaveSessionUnsubscribesDepartingClientBeforeBroadcasting() {
+        ConnectionManager manager = new ConnectionManager();
+        FakeConnection leaving = new FakeConnection("leaving", true);
+        FakeConnection staying = new FakeConnection("staying", true);
+        manager.add(9, "alice", leaving);
+        manager.add(9, "bob", staying);
+
+        manager.leaveSession(9, "leaving", new NotificationMessage("alice left the game."));
+
+        assertFalse(manager.isConnected(9, "leaving"));
+        assertTrue(leaving.received().isEmpty());
+        assertEquals(List.of("alice left the game."), notifications(staying));
+
+        manager.broadcastToAll(9, new NotificationMessage("later"));
+        assertTrue(leaving.received().isEmpty());
+        assertEquals(List.of("alice left the game.", "later"), notifications(staying));
+    }
+
+    @Test
     public void closedAndFailingConnectionsArePrunedWithoutBreakingOtherRecipients() {
         ConnectionManager manager = new ConnectionManager();
         FakeConnection closed = new FakeConnection("closed", false);
