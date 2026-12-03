@@ -67,6 +67,42 @@ public class GameService {
     public AuthorizedGame authorizeGame(String authToken, Integer gameID)
             throws UnauthorizedException, BadRequestException, DataAccessException {
         AuthData auth = validateAuth(authToken);
+        GameData game = requireGame(gameID);
+        return new AuthorizedGame(auth, game);
+    }
+
+    public ConnectedGame connectGame(String authToken, Integer gameID)
+            throws UnauthorizedException, BadRequestException, DataAccessException {
+        AuthData auth = validateAuth(authToken);
+        if (gameID == null || gameID <= 0) {
+            throw new BadRequestException();
+        }
+        synchronized (gameDAO) {
+            GameData game = gameDAO.getGame(gameID);
+            if (game == null) {
+                throw new BadRequestException();
+            }
+            PlayerRole role = roleForUser(game, auth.username());
+            return new ConnectedGame(auth, game, role, new ChessGame(game.game()));
+        }
+    }
+
+    public PlayerRole roleForUser(GameData game, String username) {
+        boolean isWhite = username.equals(game.whiteUsername());
+        boolean isBlack = username.equals(game.blackUsername());
+        if (isWhite && isBlack) {
+            return PlayerRole.BOTH;
+        }
+        if (isWhite) {
+            return PlayerRole.WHITE;
+        }
+        if (isBlack) {
+            return PlayerRole.BLACK;
+        }
+        return PlayerRole.OBSERVER;
+    }
+
+    private GameData requireGame(Integer gameID) throws BadRequestException, DataAccessException {
         if (gameID == null || gameID <= 0) {
             throw new BadRequestException();
         }
@@ -74,7 +110,7 @@ public class GameService {
         if (game == null) {
             throw new BadRequestException();
         }
-        return new AuthorizedGame(auth, game);
+        return game;
     }
 
     private AuthData validateAuth(String authToken) throws UnauthorizedException, DataAccessException {
@@ -88,6 +124,16 @@ public class GameService {
         return auth;
     }
 
+    public enum PlayerRole {
+        WHITE,
+        BLACK,
+        BOTH,
+        OBSERVER
+    }
+
     public record AuthorizedGame(AuthData auth, GameData game) {
+    }
+
+    public record ConnectedGame(AuthData auth, GameData game, PlayerRole role, ChessGame gameSnapshot) {
     }
 }

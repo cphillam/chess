@@ -22,14 +22,37 @@ public class ConnectionManager {
 
     /**
      * Registers or updates a session's subscription to the specified game.
+     *
+     * @return {@code true} if this session was not already subscribed to {@code gameID} as {@code username}
      */
-    public void add(int gameID, String username, ClientConnection connection) {
+    public boolean add(int gameID, String username, ClientConnection connection) {
         synchronized (registryLock) {
+            Integer existingGame = sessionGames.get(connection.id());
+            boolean alreadySameSubscription = existingGame != null && existingGame == gameID
+                    && sameUsernameLocked(gameID, connection.id(), username);
             removeLocked(connection.id());
             gameConnections
                     .computeIfAbsent(gameID, ignored -> new LinkedHashMap<>())
                     .put(connection.id(), new TrackedConnection(connection, username));
             sessionGames.put(connection.id(), gameID);
+            return !alreadySameSubscription;
+        }
+    }
+
+    /**
+     * Registers a session in a game, sends its initial {@code LOAD_GAME} payload, and notifies other
+     * participants when this session newly joins the game.
+     */
+    public void connectSession(
+            int gameID, String username, ClientConnection connection,
+            ServerMessage loadMessage, ServerMessage joinNotification) {
+        Object lock = gameBroadcastLocks.computeIfAbsent(gameID, ignored -> new Object());
+        synchronized (lock) {
+            boolean newlyJoined = add(gameID, username, connection);
+            sendToConnection(connection, loadMessage);
+            if (newlyJoined && joinNotification != null) {
+                broadcastSnapshot(gameID, connection.id(), List.of(WebSocketJson.toJson(joinNotification)));
+            }
         }
     }
 
@@ -100,13 +123,17 @@ public class ConnectionManager {
         List<String> payloads = serializeAll(messages);
         Object lock = gameBroadcastLocks.computeIfAbsent(gameID, ignored -> new Object());
         synchronized (lock) {
-            List<TrackedConnection> targets = snapshot(gameID);
-            for (TrackedConnection entry : targets) {
-                if (entry.connection().id().equals(excludeSessionId)) {
-                    continue;
-                }
-                deliverSequence(gameID, entry, payloads);
+            broadcastSnapshot(gameID, excludeSessionId, payloads);
+        }
+    }
+
+    private void broadcastSnapshot(int gameID, String excludeSessionId, List<String> payloads) {
+        List<TrackedConnection> targets = snapshot(gameID);
+        for (TrackedConnection entry : targets) {
+            if (entry.connection().id().equals(excludeSessionId)) {
+                continue;
             }
+            deliverSequence(gameID, entry, payloads);
         }
     }
 
@@ -176,6 +203,15 @@ public class ConnectionManager {
                 gameConnections.remove(previousGame);
             }
         }
+    }
+
+    private boolean sameUsernameLocked(int gameID, String sessionId, String username) {
+        Map<String, TrackedConnection> connections = gameConnections.get(gameID);
+        if (connections == null) {
+            return false;
+        }
+        TrackedConnection existing = connections.get(sessionId);
+        return existing != null && java.util.Objects.equals(existing.username(), username);
     }
 
     private record TrackedConnection(ClientConnection connection, String username) {

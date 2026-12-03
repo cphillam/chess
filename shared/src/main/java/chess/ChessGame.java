@@ -34,6 +34,24 @@ public class ChessGame {
         resetSpecialMoveState();
     }
 
+    /**
+     * Creates an independent deep copy of another chess game, preserving board, turn, and special-move state.
+     *
+     * @param other the game state to copy
+     */
+    public ChessGame(ChessGame other) {
+        this.currentTurn = other.currentTurn;
+        this.board = other.board == null ? null : new ChessBoard(other.board);
+        this.whiteKingMoved = other.whiteKingMoved;
+        this.whiteLeftRookMoved = other.whiteLeftRookMoved;
+        this.whiteRightRookMoved = other.whiteRightRookMoved;
+        this.blackKingMoved = other.blackKingMoved;
+        this.blackLeftRookMoved = other.blackLeftRookMoved;
+        this.blackRightRookMoved = other.blackRightRookMoved;
+        this.lastMove = other.lastMove;
+        this.lastMovedPiece = other.lastMovedPiece;
+    }
+
     private void resetSpecialMoveState() {
         this.whiteKingMoved = false;
         this.whiteLeftRookMoved = false;

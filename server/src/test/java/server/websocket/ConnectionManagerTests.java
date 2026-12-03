@@ -2,7 +2,9 @@ package server.websocket;
 
 import org.junit.jupiter.api.Test;
 import websocket.WebSocketJson;
+import websocket.messages.LoadGameMessage;
 import websocket.messages.NotificationMessage;
+import chess.ChessGame;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -39,20 +41,40 @@ public class ConnectionManagerTests {
         ConnectionManager manager = new ConnectionManager();
         FakeConnection conn = new FakeConnection("session-1", true);
 
-        manager.add(10, "alice", conn);
-        manager.add(10, "alice", conn);
+        assertTrue(manager.add(10, "alice", conn));
+        assertFalse(manager.add(10, "alice", conn));
         assertTrue(manager.isConnected(10, "session-1"));
         assertEquals("alice", manager.connectedUsername(10, "session-1"));
 
         manager.broadcastToAll(10, new NotificationMessage("ping"));
         assertEquals(List.of("ping"), notifications(conn));
 
-        manager.add(20, "alice", conn);
+        assertTrue(manager.add(20, "alice", conn));
         assertFalse(manager.isConnected(10, "session-1"));
         assertTrue(manager.isConnected(20, "session-1"));
 
         manager.broadcastToAll(10, new NotificationMessage("old game"));
         assertEquals(1, conn.received().size());
+    }
+
+    @Test
+    public void connectSessionDeliversLoadGameAndNotifiesOthersOnlyOnNewJoin() {
+        ConnectionManager manager = new ConnectionManager();
+        FakeConnection existing = new FakeConnection("existing", true);
+        FakeConnection joining = new FakeConnection("joining", true);
+
+        manager.add(3, "alice", existing);
+        manager.connectSession(3, "bob", joining,
+                new LoadGameMessage(new ChessGame()), new NotificationMessage("bob joined"));
+
+        assertEquals(1, joining.received().size());
+        assertInstanceOf(LoadGameMessage.class, WebSocketJson.fromServerMessageJson(joining.received().getFirst()));
+        assertEquals(List.of("bob joined"), notifications(existing));
+
+        manager.connectSession(3, "bob", joining,
+                new LoadGameMessage(new ChessGame()), new NotificationMessage("bob joined"));
+        assertEquals(2, joining.received().size());
+        assertEquals(1, existing.received().size());
     }
 
     @Test

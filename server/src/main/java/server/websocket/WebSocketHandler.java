@@ -14,6 +14,8 @@ import service.UnauthorizedException;
 import websocket.WebSocketJson;
 import websocket.commands.UserGameCommand;
 import websocket.messages.ErrorMessage;
+import websocket.messages.LoadGameMessage;
+import websocket.messages.NotificationMessage;
 
 /**
  * Handles WebSocket lifecycle events and incoming gameplay commands on {@code /ws}.
@@ -51,6 +53,10 @@ public class WebSocketHandler {
         }
 
         try {
+            if (command.getCommandType() == UserGameCommand.CommandType.CONNECT) {
+                handleConnect(context, command);
+                return;
+            }
             GameService.AuthorizedGame authorized = gameService.authorizeGame(
                     command.getAuthToken(), command.getGameID());
             handleCommand(context, command, authorized);
@@ -73,9 +79,28 @@ public class WebSocketHandler {
         }
     }
 
+    private void handleConnect(WsMessageContext context, UserGameCommand command)
+            throws UnauthorizedException, BadRequestException, DataAccessException {
+        GameService.ConnectedGame connected = gameService.connectGame(
+                command.getAuthToken(), command.getGameID());
+        String username = connected.auth().username();
+        String notification = switch (connected.role()) {
+            case WHITE -> username + " joined the game as White.";
+            case BLACK -> username + " joined the game as Black.";
+            case BOTH -> username + " joined the game as White and Black.";
+            case OBSERVER -> username + " joined the game as an observer.";
+        };
+        connections.connectSession(
+                connected.game().gameID(),
+                username,
+                new JavalinClientConnection(context),
+                new LoadGameMessage(connected.gameSnapshot()),
+                new NotificationMessage(notification));
+    }
+
     private void handleCommand(
             WsMessageContext context, UserGameCommand command, GameService.AuthorizedGame authorized) {
-        // Milestones 4, 6, 7, and 8 implement CONNECT, MAKE_MOVE, LEAVE, and RESIGN handlers.
+        // Milestones 6, 7, and 8 implement MAKE_MOVE, LEAVE, and RESIGN handlers.
         sendError(context, "Error: " + command.getCommandType() + " is not implemented yet.");
     }
 
