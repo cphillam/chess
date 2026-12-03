@@ -78,6 +78,34 @@ public class ConnectionManagerTests {
     }
 
     @Test
+    public void broadcastMoveOutcomeOrdersLoadGameMoveNotificationAndTrailingStatus() {
+        ConnectionManager manager = new ConnectionManager();
+        FakeConnection mover = new FakeConnection("mover", true);
+        FakeConnection watcher = new FakeConnection("watcher", true);
+        manager.add(7, "alice", mover);
+        manager.add(7, "bob", watcher);
+
+        manager.broadcastMoveOutcome(
+                7,
+                "mover",
+                new LoadGameMessage(new ChessGame()),
+                new NotificationMessage("alice moved"),
+                new NotificationMessage("bob in check"));
+
+        assertEquals(2, mover.received().size());
+        assertInstanceOf(LoadGameMessage.class, WebSocketJson.fromServerMessageJson(mover.received().get(0)));
+        assertEquals("bob in check",
+                ((NotificationMessage) WebSocketJson.fromServerMessageJson(mover.received().get(1))).getMessage());
+
+        assertEquals(3, watcher.received().size());
+        assertInstanceOf(LoadGameMessage.class, WebSocketJson.fromServerMessageJson(watcher.received().get(0)));
+        assertEquals("alice moved",
+                ((NotificationMessage) WebSocketJson.fromServerMessageJson(watcher.received().get(1))).getMessage());
+        assertEquals("bob in check",
+                ((NotificationMessage) WebSocketJson.fromServerMessageJson(watcher.received().get(2))).getMessage());
+    }
+
+    @Test
     public void closedAndFailingConnectionsArePrunedWithoutBreakingOtherRecipients() {
         ConnectionManager manager = new ConnectionManager();
         FakeConnection closed = new FakeConnection("closed", false);

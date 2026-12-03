@@ -1,5 +1,8 @@
 package server.websocket;
 
+import chess.ChessMove;
+import chess.ChessPosition;
+import chess.InvalidMoveException;
 import com.google.gson.JsonParseException;
 import dataaccess.DataAccessException;
 import io.javalin.websocket.WsCloseContext;
@@ -12,10 +15,13 @@ import service.BadRequestException;
 import service.GameService;
 import service.UnauthorizedException;
 import websocket.WebSocketJson;
+import websocket.commands.MakeMoveCommand;
 import websocket.commands.UserGameCommand;
 import websocket.messages.ErrorMessage;
 import websocket.messages.LoadGameMessage;
 import websocket.messages.NotificationMessage;
+
+import java.util.Locale;
 
 /**
  * Handles WebSocket lifecycle events and incoming gameplay commands on {@code /ws}.
@@ -99,9 +105,64 @@ public class WebSocketHandler {
     }
 
     private void handleCommand(
-            WsMessageContext context, UserGameCommand command, GameService.AuthorizedGame authorized) {
-        // Milestones 6, 7, and 8 implement MAKE_MOVE, LEAVE, and RESIGN handlers.
-        sendError(context, "Error: " + command.getCommandType() + " is not implemented yet.");
+            WsMessageContext context, UserGameCommand command, GameService.AuthorizedGame authorized)
+            throws UnauthorizedException, BadRequestException, DataAccessException {
+        if (!verifyConnectedParticipant(context, authorized)) {
+            return;
+        }
+        switch (command.getCommandType()) {
+            case MAKE_MOVE -> handleMakeMove(context, (MakeMoveCommand) command);
+            default -> sendError(context, "Error: " + command.getCommandType() + " is not implemented yet.");
+        }
+    }
+
+    private void handleMakeMove(WsMessageContext context, MakeMoveCommand command)
+            throws UnauthorizedException, BadRequestException, DataAccessException {
+        GameService.MoveResult moveResult;
+        try {
+            moveResult = gameService.makeMove(
+                    command.getAuthToken(), command.getGameID(), command.getMove());
+        } catch (InvalidMoveException exception) {
+            sendError(context, "Error: " + exception.getMessage());
+            return;
+        }
+
+        connections.broadcastMoveOutcome(
+                moveResult.game().gameID(),
+                context.sessionId(),
+                new LoadGameMessage(moveResult.gameSnapshot()),
+                new NotificationMessage(formatMoveNotification(moveResult)));
+    }
+
+    private boolean verifyConnectedParticipant(WsContext context, GameService.AuthorizedGame authorized) {
+        int gameID = authorized.game().gameID();
+        String username = authorized.auth().username();
+        if (!connections.isConnected(gameID, context.sessionId())
+                || !username.equals(connections.connectedUsername(gameID, context.sessionId()))) {
+            sendError(context, "Error: Connect to the game before sending gameplay commands.");
+            return false;
+        }
+        return true;
+    }
+
+    private String formatMoveNotification(GameService.MoveResult result) {
+        ChessMove move = result.move();
+        String pieceName = result.movedPiece().getPieceType().name().toLowerCase(Locale.ROOT);
+        String base = "%s moved %s from %s to %s".formatted(
+                result.moverUsername(),
+                pieceName,
+                formatSquare(move.getStartPosition()),
+                formatSquare(move.getEndPosition()));
+        if (move.getPromotionPiece() != null) {
+            String promoted = move.getPromotionPiece().name().toLowerCase(Locale.ROOT);
+            return base + " (promoted to " + promoted + ").";
+        }
+        return base + ".";
+    }
+
+    private String formatSquare(ChessPosition position) {
+        char file = (char) ('a' + position.getColumn() - 1);
+        return "" + file + position.getRow();
     }
 
     private void sendError(WsContext context, String errorMessage) {

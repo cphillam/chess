@@ -144,6 +144,35 @@ public class ConnectionManager {
         broadcastToGame(gameID, null, messages);
     }
 
+    /**
+     * Atomically delivers a move's {@code LOAD_GAME} to every participant, the move notification
+     * to other participants, and any trailing status notifications to every participant.
+     */
+    public void broadcastMoveOutcome(
+            int gameID,
+            String moverSessionId,
+            ServerMessage loadGame,
+            ServerMessage moveNotification,
+            ServerMessage... trailingToAll) {
+        String loadPayload = WebSocketJson.toJson(loadGame);
+        String movePayload = moveNotification == null ? null : WebSocketJson.toJson(moveNotification);
+        List<String> trailingPayloads = trailingToAll == null ? List.of() : serializeAll(trailingToAll);
+
+        Object lock = gameBroadcastLocks.computeIfAbsent(gameID, ignored -> new Object());
+        synchronized (lock) {
+            List<TrackedConnection> targets = snapshot(gameID);
+            for (TrackedConnection entry : targets) {
+                List<String> sequence = new ArrayList<>(2 + trailingPayloads.size());
+                sequence.add(loadPayload);
+                if (movePayload != null && !entry.connection().id().equals(moverSessionId)) {
+                    sequence.add(movePayload);
+                }
+                sequence.addAll(trailingPayloads);
+                deliverSequence(gameID, entry, sequence);
+            }
+        }
+    }
+
     private List<String> serializeAll(ServerMessage[] messages) {
         List<String> payloads = new ArrayList<>(messages.length);
         for (ServerMessage message : messages) {

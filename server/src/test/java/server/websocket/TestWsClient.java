@@ -7,6 +7,9 @@ import jakarta.websocket.EndpointConfig;
 import jakarta.websocket.Session;
 import websocket.WebSocketJson;
 import websocket.commands.UserGameCommand;
+import websocket.commands.UserGameCommand.CommandType;
+import websocket.messages.LoadGameMessage;
+import websocket.messages.NotificationMessage;
 import websocket.messages.ServerMessage;
 
 import java.net.URI;
@@ -25,6 +28,18 @@ final class TestWsClient extends Endpoint {
         TestWsClient client = new TestWsClient();
         ContainerProvider.getWebSocketContainer().connectToServer(client, ClientEndpointConfig.Builder.create().build(), uri);
         registry.add(client);
+        return client;
+    }
+
+    static TestWsClient joinSession(
+            URI uri, List<TestWsClient> registry, String token, int gameID, TestWsClient... alreadyConnected)
+            throws Exception {
+        TestWsClient client = connect(uri, registry);
+        client.sendCommand(new UserGameCommand(CommandType.CONNECT, token, gameID));
+        client.awaitMessage(LoadGameMessage.class);
+        for (TestWsClient other : alreadyConnected) {
+            other.awaitMessage(NotificationMessage.class);
+        }
         return client;
     }
 
