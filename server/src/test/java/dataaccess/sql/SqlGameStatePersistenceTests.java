@@ -10,6 +10,7 @@ import chess.ChessPosition;
 import chess.InvalidMoveException;
 import dataaccess.AuthDAO;
 import dataaccess.DataAccessException;
+import dataaccess.DatabaseManager;
 import dataaccess.GameDAO;
 import model.AuthData;
 import model.GameData;
@@ -205,6 +206,43 @@ public class SqlGameStatePersistenceTests extends SqlTestSupport {
         assertEquals("alice", stored.whiteUsername());
         assertNull(stored.blackUsername());
         assertTrue(stored.game().validMoves(capture.getStartPosition()).contains(capture));
+    }
+
+    @Test
+    public void resignationPersistsAcrossDaoReloadsAndLegacyJsonDefaultsToActive() throws Exception {
+        AuthDAO authDAO = new SqlAuthDAO();
+        authDAO.createAuth(new AuthData("alice-token", "alice"));
+        authDAO.createAuth(new AuthData("bob-token", "bob"));
+        int gameID = gameDAO.createGame(new GameData(0, "alice", "bob", "Match", new ChessGame()));
+        GameService service = new GameService(gameDAO, authDAO);
+
+        service.resignGame("bob-token", gameID);
+
+        GameService restartedService = new GameService(new SqlGameDAO(), new SqlAuthDAO());
+        GameData reloaded = new SqlGameDAO().getGame(gameID);
+        assertTrue(reloaded.game().isGameOver());
+        assertEquals("alice", reloaded.whiteUsername());
+        assertEquals("bob", reloaded.blackUsername());
+        assertThrows(InvalidMoveException.class,
+                () -> restartedService.makeMove("alice-token", gameID,
+                        new ChessMove(new ChessPosition(2, 5), new ChessPosition(4, 5), null)));
+        assertThrows(InvalidMoveException.class, () -> restartedService.resignGame("alice-token", gameID));
+
+        String legacyJson = new com.google.gson.Gson().toJson(new ChessGame()).replace(",\"gameOver\":false", "");
+        try (var conn = DatabaseManager.getConnection();
+             var stmt = conn.prepareStatement(
+                     "INSERT INTO games (white_username, black_username, game_name, game_json) VALUES (?, ?, ?, ?)",
+                     java.sql.Statement.RETURN_GENERATED_KEYS)) {
+            stmt.setString(1, "alice");
+            stmt.setString(2, "bob");
+            stmt.setString(3, "Legacy");
+            stmt.setString(4, legacyJson);
+            stmt.executeUpdate();
+            try (var keys = stmt.getGeneratedKeys()) {
+                assertTrue(keys.next());
+                assertFalse(new SqlGameDAO().getGame(keys.getInt(1)).game().isGameOver());
+            }
+        }
     }
 
     private ChessGame castlingGame(TeamColor color) {

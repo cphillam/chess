@@ -144,6 +144,30 @@ public class GameService {
         }
     }
 
+    public ResignResult resignGame(String authToken, Integer gameID)
+            throws UnauthorizedException, BadRequestException, InvalidMoveException, DataAccessException {
+        AuthData auth = validateAuth(authToken);
+        if (gameID == null || gameID <= 0) {
+            throw new BadRequestException();
+        }
+        synchronized (gameDAO) {
+            GameData stored = requireGame(gameID);
+            String username = auth.username();
+            PlayerRole role = roleForUser(stored, username);
+            if (role == PlayerRole.OBSERVER) {
+                throw new InvalidMoveException("Observers cannot resign.");
+            }
+            if (isGameCompleted(stored.game())) {
+                throw new InvalidMoveException("The game is already over.");
+            }
+            ChessGame resignedGame = new ChessGame(stored.game());
+            resignedGame.setGameOver(true);
+            gameDAO.updateGame(new GameData(
+                    stored.gameID(), stored.whiteUsername(), stored.blackUsername(), stored.gameName(), resignedGame));
+            return new ResignResult(username, role, stored.gameID());
+        }
+    }
+
     public PlayerRole roleForUser(GameData game, String username) {
         boolean isWhite = username.equals(game.whiteUsername());
         boolean isBlack = username.equals(game.blackUsername());
@@ -213,7 +237,8 @@ public class GameService {
     }
 
     private boolean isGameCompleted(ChessGame game) {
-        return game.isInCheckmate(TeamColor.WHITE)
+        return game.isGameOver()
+                || game.isInCheckmate(TeamColor.WHITE)
                 || game.isInCheckmate(TeamColor.BLACK)
                 || game.isInStalemate(TeamColor.WHITE)
                 || game.isInStalemate(TeamColor.BLACK);
@@ -276,5 +301,8 @@ public class GameService {
     }
 
     public record LeaveResult(String username, PlayerRole previousRole, int gameID) {
+    }
+
+    public record ResignResult(String username, PlayerRole role, int gameID) {
     }
 }

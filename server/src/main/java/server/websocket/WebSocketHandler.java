@@ -113,6 +113,7 @@ public class WebSocketHandler {
         switch (command.getCommandType()) {
             case MAKE_MOVE -> handleMakeMove(context, (MakeMoveCommand) command);
             case LEAVE -> handleLeave(context, command);
+            case RESIGN -> handleResign(context, command);
             default -> sendError(context, "Error: " + command.getCommandType() + " is not implemented yet.");
         }
     }
@@ -124,6 +125,20 @@ public class WebSocketHandler {
                 result.gameID(),
                 context.sessionId(),
                 new NotificationMessage(result.username() + " left the game."));
+    }
+
+    private void handleResign(WsMessageContext context, UserGameCommand command)
+            throws UnauthorizedException, BadRequestException, DataAccessException {
+        GameService.ResignResult result;
+        try {
+            result = gameService.resignGame(command.getAuthToken(), command.getGameID());
+        } catch (InvalidMoveException exception) {
+            sendError(context, "Error: " + exception.getMessage());
+            return;
+        }
+        connections.broadcastToAll(
+                result.gameID(),
+                new NotificationMessage(result.username() + " resigned the game."));
     }
 
     private void handleMakeMove(WsMessageContext context, MakeMoveCommand command)

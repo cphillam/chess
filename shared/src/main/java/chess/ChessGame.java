@@ -26,6 +26,7 @@ public class ChessGame {
 
     private ChessMove lastMove;
     private ChessPiece lastMovedPiece;
+    private boolean gameOver;
 
     public ChessGame() {
         this.currentTurn = TeamColor.WHITE;
@@ -50,6 +51,7 @@ public class ChessGame {
         this.blackRightRookMoved = other.blackRightRookMoved;
         this.lastMove = other.lastMove;
         this.lastMovedPiece = other.lastMovedPiece;
+        this.gameOver = other.gameOver;
     }
 
     private void resetSpecialMoveState() {
@@ -280,6 +282,9 @@ public class ChessGame {
      * @throws InvalidMoveException if move is invalid
      */
     public void makeMove(ChessMove move) throws InvalidMoveException {
+        if (gameOver) {
+            throw new InvalidMoveException("Game is already over");
+        }
         if (move == null || move.getStartPosition() == null || move.getEndPosition() == null) {
             throw new InvalidMoveException("Invalid move parameters");
         }
@@ -501,6 +506,20 @@ public class ChessGame {
         return board;
     }
 
+    /**
+     * @return {@code true} if the game has been explicitly ended (e.g., by resignation)
+     */
+    public boolean isGameOver() {
+        return gameOver;
+    }
+
+    /**
+     * Marks whether the game has explicitly ended.
+     */
+    public void setGameOver(boolean gameOver) {
+        this.gameOver = gameOver;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -510,11 +529,13 @@ public class ChessGame {
             return false;
         }
         ChessGame chessGame = (ChessGame) o;
-        return currentTurn == chessGame.currentTurn && Objects.equals(board, chessGame.board);
+        return gameOver == chessGame.gameOver
+                && currentTurn == chessGame.currentTurn
+                && Objects.equals(board, chessGame.board);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(currentTurn, board);
+        return Objects.hash(currentTurn, board, gameOver);
     }
 }
