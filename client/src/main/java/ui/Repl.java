@@ -9,12 +9,16 @@ import java.io.PrintWriter;
 import java.io.Reader;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 public class Repl {
     private final BufferedReader input;
     private final PrintWriter output;
     private final CommandHandler handler;
     private final CommandParser parser = new CommandParser();
+    private final Object outputLock = new Object();
+    private volatile boolean waitingForLine;
+    private volatile String activeFieldPrompt;
 
     public Repl(Reader input, PrintWriter output, CommandHandler handler) {
         this.input = new BufferedReader(input);
@@ -23,9 +27,10 @@ public class Repl {
     }
 
     public void run() {
-        output.println("Welcome to 240 Chess! Type help to see available commands.");
+        handler.setAsyncOutput(this::printAsync);
+        printlnSync("Welcome to 240 Chess! Type help to see available commands.");
         while (true) {
-            String line = readLine(handler.prompt());
+            String line = readLine(handler.prompt(), false);
             if (line == null) {
                 break;
             }
@@ -36,11 +41,11 @@ public class Repl {
             try {
                 command = parser.parse(line);
             } catch (IllegalArgumentException exception) {
-                output.println(exception.getMessage());
+                printlnSync(exception.getMessage());
                 continue;
             }
             if (!handler.availableCommands().contains(command.type())) {
-                output.println("That command is unavailable here. Type help to see available commands.");
+                printlnSync("That command is unavailable here. Type help to see available commands.");
                 continue;
             }
             if (command.type() == Command.Type.QUIT) {
@@ -53,8 +58,26 @@ public class Repl {
             }
         }
         handler.exit();
-        output.println("Goodbye!");
-        output.flush();
+        printlnSync("Goodbye!");
+    }
+
+    public void printAsync(String text) {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        synchronized (outputLock) {
+            if (waitingForLine) {
+                output.println();
+            }
+            output.println(text);
+            if (waitingForLine) {
+                String prompt = activeFieldPrompt != null ? activeFieldPrompt : handler.prompt();
+                if (!prompt.isEmpty()) {
+                    output.print(prompt);
+                }
+            }
+            output.flush();
+        }
     }
 
     private boolean execute(Command command) {
@@ -71,47 +94,71 @@ public class Repl {
         try {
             String response = handler.execute(new Command(command.type(), arguments));
             if (!response.isBlank()) {
-                output.println(response);
+                printlnSync(response);
             }
         } catch (ClientException exception) {
-            output.println(exception.getMessage());
+            printlnSync(exception.getMessage());
         }
         return true;
     }
 
     private String readField(String field) {
         while (true) {
-            String value = readLine(field + ": ");
+            String value = readLine(field + ": ", true);
             if (value == null || !value.isBlank()) {
                 return value;
             }
-            output.println("Please enter a value.");
+            printlnSync("Please enter a value.");
         }
     }
 
-    private String readLine(String prompt) {
-        output.print(prompt);
-        output.flush();
+    private String readLine(String prompt, boolean fieldPrompt) {
+        synchronized (outputLock) {
+            waitingForLine = true;
+            activeFieldPrompt = fieldPrompt ? prompt : null;
+            output.print(prompt);
+            output.flush();
+        }
         try {
             String line = input.readLine();
-            if (line == null) {
-                output.println();
+            synchronized (outputLock) {
+                waitingForLine = false;
+                activeFieldPrompt = null;
+                if (line == null) {
+                    output.println();
+                    output.flush();
+                }
             }
             return line;
         } catch (IOException exception) {
-            output.println("Unable to read input. Please restart the client.");
+            synchronized (outputLock) {
+                waitingForLine = false;
+                activeFieldPrompt = null;
+                output.println("Unable to read input. Please restart the client.");
+                output.flush();
+            }
             return null;
         }
     }
 
     private void printHelp() {
         List<Command.Type> commands = handler.availableCommands();
-        for (Command.Type type : commands) {
-            output.println("  " + type.usage() + " - " + type.description());
+        synchronized (outputLock) {
+            for (Command.Type type : commands) {
+                output.println("  " + type.usage() + " - " + type.description());
+            }
+            if (commands.stream().anyMatch(type -> !type.fields().isEmpty())) {
+                output.println("Enter a command without arguments to be prompted for its fields.");
+                output.println("Use double quotes around fields containing spaces.");
+            }
+            output.flush();
         }
-        if (commands.stream().anyMatch(type -> !type.fields().isEmpty())) {
-            output.println("Enter a command without arguments to be prompted for its fields.");
-            output.println("Use double quotes around fields containing spaces.");
+    }
+
+    private void printlnSync(String line) {
+        synchronized (outputLock) {
+            output.println(line);
+            output.flush();
         }
     }
 
@@ -125,6 +172,9 @@ public class Repl {
 
         default String prompt() {
             return "chess> ";
+        }
+
+        default void setAsyncOutput(Consumer<String> asyncOutput) {
         }
 
         default void exit() {

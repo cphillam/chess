@@ -16,8 +16,8 @@ public record Command(Type type, List<String> arguments) {
         CREATE("create <game name>", "Create a game without joining it.", "Game name"),
         LIST("list", "Show games and their players."),
         PLAY("play <game number> <white|black>", "Join a listed game as a player.", "Game number", "Color"),
-        OBSERVE("observe <game number>", "Preview a listed game as an observer.", "Game number"),
-        BACK("back", "Return from the board preview to the lobby.");
+        OBSERVE("observe <game number>", "Observe a listed game live.", "Game number"),
+        LEAVE("leave", "Leave the game and return to the lobby.");
 
         private final String usage;
         private final String description;

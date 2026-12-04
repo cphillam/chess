@@ -1,6 +1,10 @@
 package client;
 
+import chess.ChessGame;
+import chess.ChessMove;
 import model.AuthData;
+import websocket.messages.LoadGameMessage;
+import websocket.messages.ServerMessage;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -11,9 +15,18 @@ class ClientFacadeStub extends ServerFacade {
     final List<GameCreation> createdGames = new ArrayList<>();
     final List<String> listTokens = new ArrayList<>();
     final List<GameJoin> joinedGames = new ArrayList<>();
+    final List<GameConnect> connectedGames = new ArrayList<>();
+    final List<GameLeave> leftGames = new ArrayList<>();
+    final List<GameMove> sentMoves = new ArrayList<>();
+    final List<GameResign> resignedGames = new ArrayList<>();
+    int disconnectCalls;
     ClientException nextFailure;
+    ClientException nextWebSocketFailure;
     List<GameSummary> games = List.of();
     int createdGameID = 9001;
+    ChessGame gameToLoad = new ChessGame();
+    ServerMessage initialServerMessage;
+    ServerMessageObserver activeObserver;
 
     ClientFacadeStub() {
         super(8080);
@@ -61,6 +74,40 @@ class ClientFacadeStub extends ServerFacade {
         failIfRequested();
     }
 
+    @Override
+    public void connectToGame(int gameID, String authToken, ServerMessageObserver observer) throws ClientException {
+        connectedGames.add(new GameConnect(gameID, authToken));
+        failWebSocketIfRequested();
+        activeObserver = observer;
+        ServerMessage message = initialServerMessage != null
+                ? initialServerMessage
+                : new LoadGameMessage(new ChessGame(gameToLoad));
+        observer.notify(message);
+    }
+
+    @Override
+    public void makeMove(int gameID, ChessMove move, String authToken) throws ClientException {
+        sentMoves.add(new GameMove(gameID, move, authToken));
+        failWebSocketIfRequested();
+    }
+
+    @Override
+    public void leaveGame(int gameID, String authToken) throws ClientException {
+        leftGames.add(new GameLeave(gameID, authToken));
+        failWebSocketIfRequested();
+    }
+
+    @Override
+    public void resignGame(int gameID, String authToken) throws ClientException {
+        resignedGames.add(new GameResign(gameID, authToken));
+        failWebSocketIfRequested();
+    }
+
+    @Override
+    public void disconnectGame() {
+        disconnectCalls++;
+    }
+
     private void failIfRequested() throws ClientException {
         if (nextFailure != null) {
             ClientException failure = nextFailure;
@@ -69,9 +116,29 @@ class ClientFacadeStub extends ServerFacade {
         }
     }
 
+    private void failWebSocketIfRequested() throws ClientException {
+        if (nextWebSocketFailure != null) {
+            ClientException failure = nextWebSocketFailure;
+            nextWebSocketFailure = null;
+            throw failure;
+        }
+    }
+
     record GameCreation(String gameName, String authToken) {
     }
 
     record GameJoin(int gameID, String teamColor, String authToken) {
+    }
+
+    record GameConnect(int gameID, String authToken) {
+    }
+
+    record GameLeave(int gameID, String authToken) {
+    }
+
+    record GameMove(int gameID, ChessMove move, String authToken) {
+    }
+
+    record GameResign(int gameID, String authToken) {
     }
 }

@@ -129,7 +129,7 @@ public class ChessClientTests {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Command.Type.class, names = {"LOGOUT", "CREATE", "LIST", "PLAY", "OBSERVE", "BACK"})
+    @EnumSource(value = Command.Type.class, names = {"LOGOUT", "CREATE", "LIST", "PLAY", "OBSERVE", "LEAVE"})
     public void unavailableCommandsCannotSendRequests(Command.Type type) {
         ClientException error = assertThrows(ClientException.class, () -> client.execute(new Command(type, List.of())));
 

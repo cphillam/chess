@@ -1,8 +1,12 @@
 package client;
 
+import chess.ChessMove;
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
 import model.AuthData;
+import websocket.commands.MakeMoveCommand;
+import websocket.commands.UserGameCommand;
+import websocket.commands.UserGameCommand.CommandType;
 
 import java.io.IOException;
 import java.net.URI;
@@ -23,6 +27,8 @@ public class ServerFacade {
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(5);
 
     private final URI serverURI;
+    private final Object webSocketLock = new Object();
+    private WebSocketCommunicator webSocket;
 
     public ServerFacade(int port) {
         this(localServerURL(port));
@@ -69,6 +75,82 @@ public class ServerFacade {
 
     public void joinGame(int gameID, String teamColor, String authToken) throws ClientException {
         sendAuthorized("PUT", "/game", new JoinGameRequest(teamColor, gameID), authToken, Void.class);
+    }
+
+    public void connectToGame(int gameID, String authToken, ServerMessageObserver observer) throws ClientException {
+        String validToken = requireWebSocketAuth(authToken);
+        requireValidGameID(gameID);
+        synchronized (webSocketLock) {
+            disconnectGame();
+            WebSocketCommunicator next = new WebSocketCommunicator(serverURI, observer);
+            try {
+                next.sendCommand(new UserGameCommand(CommandType.CONNECT, validToken, gameID));
+            } catch (ClientException exception) {
+                next.close();
+                throw exception;
+            }
+            webSocket = next;
+        }
+    }
+
+    public void makeMove(int gameID, ChessMove move, String authToken) throws ClientException {
+        if (move == null) {
+            throw new ClientException(ClientException.Kind.BAD_REQUEST, "Please check the details and try again.");
+        }
+        sendWebSocketCommand(new MakeMoveCommand(requireWebSocketAuth(authToken), requireValidGameID(gameID), move));
+    }
+
+    public void leaveGame(int gameID, String authToken) throws ClientException {
+        UserGameCommand leave = new UserGameCommand(
+                CommandType.LEAVE, requireWebSocketAuth(authToken), requireValidGameID(gameID));
+        synchronized (webSocketLock) {
+            try {
+                sendWebSocketCommand(leave);
+                if (webSocket != null) {
+                    webSocket.awaitServerRoundTrip();
+                }
+            } finally {
+                disconnectGame();
+            }
+        }
+    }
+
+    public void resignGame(int gameID, String authToken) throws ClientException {
+        sendWebSocketCommand(new UserGameCommand(
+                CommandType.RESIGN, requireWebSocketAuth(authToken), requireValidGameID(gameID)));
+    }
+
+    public void disconnectGame() {
+        synchronized (webSocketLock) {
+            if (webSocket != null) {
+                webSocket.close();
+                webSocket = null;
+            }
+        }
+    }
+
+    private void sendWebSocketCommand(UserGameCommand command) throws ClientException {
+        synchronized (webSocketLock) {
+            if (webSocket == null || !webSocket.isOpen()) {
+                throw new ClientException(ClientException.Kind.CONNECTION_ERROR,
+                        "The game connection is closed. Return to the lobby and rejoin.");
+            }
+            webSocket.sendCommand(command);
+        }
+    }
+
+    private String requireWebSocketAuth(String authToken) throws ClientException {
+        if (authToken == null || authToken.isBlank()) {
+            throw responseError(401, "WS", "/ws");
+        }
+        return authToken;
+    }
+
+    private int requireValidGameID(int gameID) throws ClientException {
+        if (gameID <= 0) {
+            throw new ClientException(ClientException.Kind.BAD_REQUEST, "Please check the details and try again.");
+        }
+        return gameID;
     }
 
     private boolean invalidSummary(GameSummary game) {

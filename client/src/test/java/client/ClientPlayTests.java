@@ -1,5 +1,8 @@
 package client;
 
+import chess.ChessGame;
+import chess.ChessMove;
+import chess.ChessPosition;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -7,11 +10,15 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import ui.Repl;
+import websocket.messages.ErrorMessage;
+import websocket.messages.LoadGameMessage;
+import websocket.messages.NotificationMessage;
 
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -30,15 +37,21 @@ public class ClientPlayTests {
     @ParameterizedTest
     @CsvSource({"white, WHITE, White, abcdefgh", "bLaCk, BLACK, Black, hgfedcba",
             "' white ', WHITE, White, abcdefgh", "' BLACK ', BLACK, Black, hgfedcba"})
-    public void playMapsTheDisplayedNumberAndShowsTheChosenPerspective(String color, String canonical, String label, String files)
-            throws ClientException {
+    public void playJoinsOpensWebSocketAndRendersActualLoadedGame(String color, String canonical, String label, String files)
+            throws Exception {
+        ChessGame midGame = new ChessGame();
+        midGame.makeMove(new ChessMove(new ChessPosition(2, 5), new ChessPosition(4, 5), null));
+        facade.gameToLoad = midGame;
+
         String output = client.execute(new Command(Command.Type.PLAY, List.of("2", color)));
 
         assertEquals(List.of(new ClientFacadeStub.GameJoin(88, canonical, "private-LOGIN-token")), facade.joinedGames);
+        assertEquals(List.of(new ClientFacadeStub.GameConnect(88, "private-LOGIN-token")), facade.connectedGames);
         assertEquals(1, facade.listTokens.size());
-        assertEquals(ChessClient.State.BOARD_PREVIEW, client.getState());
-        assertEquals(List.of(Command.Type.HELP, Command.Type.BACK, Command.Type.QUIT), client.availableCommands());
-        assertEquals("board preview> ", client.prompt());
+        assertEquals(ChessClient.State.IN_GAME, client.getState());
+        assertEquals(midGame, client.getCurrentGame());
+        assertTrue(client.availableCommands().containsAll(List.of(Command.Type.HELP, Command.Type.LEAVE, Command.Type.QUIT)));
+        assertEquals("in game> ", client.prompt());
         assertTrue(output.contains("Playing game 2 as " + label + "."));
         assertEquals(2, plain(output).lines().filter(line -> files.equals(line.replace(" ", ""))).count());
         assertFalse(output.contains("private"));
@@ -54,6 +67,7 @@ public class ClientPlayTests {
 
         assertEquals(ClientException.Kind.BAD_REQUEST, error.getKind());
         assertTrue(facade.joinedGames.isEmpty());
+        assertTrue(facade.connectedGames.isEmpty());
         assertEquals(1, facade.listTokens.size());
         assertEquals(ChessClient.State.SIGNED_IN, client.getState());
     }
@@ -105,9 +119,23 @@ public class ClientPlayTests {
         assertEquals(4021, client.gameForNumber(1).gameID());
         assertTrue(client.availableCommands().contains(Command.Type.PLAY));
         client.execute(new Command(Command.Type.PLAY, List.of("1", "black")));
-        assertEquals(ChessClient.State.BOARD_PREVIEW, client.getState());
+        assertEquals(ChessClient.State.IN_GAME, client.getState());
         assertEquals(List.of(new ClientFacadeStub.GameJoin(4021, "WHITE", "private-LOGIN-token"),
                 new ClientFacadeStub.GameJoin(4021, "BLACK", "private-LOGIN-token")), facade.joinedGames);
+    }
+
+    @Test
+    public void webSocketFailureAfterHttpJoinCleansUpAndRemainsInSignedInLobby() {
+        facade.nextWebSocketFailure = new ClientException(
+                ClientException.Kind.CONNECTION_ERROR, "WebSocket handshake failed");
+
+        ClientException error = assertThrows(ClientException.class,
+                () -> client.execute(new Command(Command.Type.PLAY, List.of("1", "white"))));
+
+        assertEquals(ClientException.Kind.CONNECTION_ERROR, error.getKind());
+        assertTrue(error.getMessage().contains("Joined the seat, but could not open the live game connection."));
+        assertEquals(ChessClient.State.SIGNED_IN, client.getState());
+        assertEquals(1, facade.disconnectCalls);
     }
 
     @Test
@@ -124,30 +152,53 @@ public class ClientPlayTests {
     }
 
     @Test
-    public void backReturnsToTheLobbyWithoutMakingAnotherServerRequest() throws ClientException {
+    public void leaveSendsLeaveCommandDisconnectsAndReturnsToTheLobby() throws ClientException {
         client.execute(new Command(Command.Type.PLAY, List.of("1", "white")));
 
-        String response = client.execute(new Command(Command.Type.BACK, List.of()));
+        String response = client.execute(new Command(Command.Type.LEAVE, List.of()));
 
-        assertEquals("Returned to the lobby.", response);
+        assertEquals("Left the game and returned to the lobby.", response);
         assertEquals(ChessClient.State.SIGNED_IN, client.getState());
+        assertEquals(List.of(new ClientFacadeStub.GameLeave(4021, "private-LOGIN-token")), facade.leftGames);
+        assertTrue(facade.disconnectCalls >= 1);
         assertTrue(client.availableCommands().contains(Command.Type.LIST));
         assertTrue(client.availableCommands().contains(Command.Type.PLAY));
-        assertEquals(4021, client.gameForNumber(1).gameID());
-        assertEquals(1, facade.joinedGames.size());
-        assertEquals(1, facade.listTokens.size());
-        assertTrue(facade.logoutTokens.isEmpty());
-        assertThrows(ClientException.class, () -> client.execute(new Command(Command.Type.BACK, List.of())));
+        assertThrows(ClientException.class, () -> client.execute(new Command(Command.Type.LEAVE, List.of())));
+    }
+
+    @Test
+    public void asyncMessagesUpdateBoardTranslateErrorsSafelyAndHandleDisconnect() throws Exception {
+        List<String> asyncTranscript = new ArrayList<>();
+        client.setAsyncOutput(asyncTranscript::add);
+        client.execute(new Command(Command.Type.PLAY, List.of("1", "white")));
+
+        ChessGame moved = new ChessGame();
+        moved.makeMove(new ChessMove(new ChessPosition(2, 5), new ChessPosition(4, 5), null));
+        client.notify(new LoadGameMessage(moved));
+        client.notify(new NotificationMessage("Bob joined the game as Black."));
+        client.notify(new ErrorMessage("Error: SQLException private-token gameID=4021"));
+
+        assertEquals(moved, client.getCurrentGame());
+        assertEquals(3, asyncTranscript.size());
+        assertTrue(asyncTranscript.get(0).contains("♔"));
+        assertEquals("Bob joined the game as Black.", asyncTranscript.get(1));
+        assertEquals("The server rejected that action. Type help to see available commands.", asyncTranscript.get(2));
+        assertFalse(String.join("\n", asyncTranscript).contains("private-token"));
+        assertFalse(String.join("\n", asyncTranscript).contains("4021"));
+
+        client.onDisconnect("Socket closed");
+        assertEquals(ChessClient.State.SIGNED_IN, client.getState());
+        assertEquals("Connection to the game was lost. Returned to the lobby.", asyncTranscript.get(3));
     }
 
     @ParameterizedTest
     @EnumSource(value = Command.Type.class, names = {"REGISTER", "LOGIN", "LOGOUT", "CREATE", "LIST", "PLAY", "OBSERVE"})
-    public void previewModeRejectsLobbyCommandsBeforeTheyCanSendRequests(Command.Type type) throws ClientException {
+    public void inGameModeRejectsLobbyCommandsBeforeTheyCanSendRequests(Command.Type type) throws ClientException {
         client.execute(new Command(Command.Type.PLAY, List.of("1", "white")));
 
         assertThrows(ClientException.class, () -> client.execute(new Command(type, List.of())));
 
-        assertEquals(ChessClient.State.BOARD_PREVIEW, client.getState());
+        assertEquals(ChessClient.State.IN_GAME, client.getState());
         assertEquals(1, facade.authRequests.size());
         assertEquals(1, facade.joinedGames.size());
         assertEquals(1, facade.listTokens.size());
@@ -156,21 +207,22 @@ public class ClientPlayTests {
     }
 
     @Test
-    public void promptedAndInlinePlayUsePreviewHelpAndReturnToTheLobby() {
-        String output = run("play\n1\nbLaCk\nhelp\ncreate\nback\nhelp\nplay 2 white\nhelp\nback\nquit\n");
+    public void promptedAndInlinePlayUseInGameHelpAndLeaveToTheLobby() {
+        String output = run("play\n1\nbLaCk\nhelp\ncreate\nleave\nhelp\nplay 2 white\nhelp\nleave\nquit\n");
 
         assertEquals(List.of(new ClientFacadeStub.GameJoin(4021, "BLACK", "private-LOGIN-token"),
                 new ClientFacadeStub.GameJoin(88, "WHITE", "private-LOGIN-token")), facade.joinedGames);
+        assertEquals(List.of(new ClientFacadeStub.GameLeave(4021, "private-LOGIN-token"),
+                new ClientFacadeStub.GameLeave(88, "private-LOGIN-token")), facade.leftGames);
         assertTrue(output.contains("Game number: "));
         assertTrue(output.contains("Color: "));
         assertTrue(output.contains("Playing game 1 as Black."));
         assertTrue(output.contains("Playing game 2 as White."));
-        String previewHelp = output.substring(output.indexOf("board preview> "), output.indexOf("Returned to the lobby."));
-        assertTrue(previewHelp.contains("back - Return from the board preview to the lobby."));
-        assertTrue(previewHelp.contains("quit - Exit the client."));
-        assertFalse(previewHelp.contains("create <"));
-        assertFalse(previewHelp.contains("Game name: "));
-        assertFalse(previewHelp.contains("double quotes"));
+        String inGameHelp = output.substring(output.indexOf("in game> "), output.indexOf("Left the game and returned to the lobby."));
+        assertTrue(inGameHelp.contains("leave - Leave the game and return to the lobby."));
+        assertTrue(inGameHelp.contains("quit - Exit the client."));
+        assertFalse(inGameHelp.contains("create <"));
+        assertFalse(inGameHelp.contains("Game name: "));
         assertTrue(output.contains("play <game number> <white|black>"));
         assertFalse(output.contains("private"));
         assertFalse(output.contains("4021"));
@@ -180,7 +232,7 @@ public class ClientPlayTests {
 
     @Test
     public void invalidPlayInputRecoversWithoutSendingPartialRequests() {
-        String output = run("play 1\nplay hello white\nplay 1 red\nplay 2 black\nback\nquit\n");
+        String output = run("play 1\nplay hello white\nplay 1 red\nplay 2 black\nleave\nquit\n");
 
         assertTrue(output.contains("Usage: play <game number> <white|black>"));
         assertTrue(output.contains("Enter a whole game number from the latest list."));
@@ -198,7 +250,7 @@ public class ClientPlayTests {
         assertTrue(output.contains("That seat is already taken."));
         assertTrue(output.contains("play <game number> <white|black>"));
         assertFalse(output.contains("Playing game"));
-        assertFalse(output.contains("board preview> "));
+        assertFalse(output.contains("in game> "));
         assertFalse(output.contains("♔"));
         assertFalse(output.contains("private"));
         assertFalse(output.contains("Exception"));
@@ -206,7 +258,7 @@ public class ClientPlayTests {
 
     @ParameterizedTest
     @ValueSource(strings = {"quit\n", ""})
-    public void quitAndEndOfInputExitFromPreviewMode(String ending) throws ClientException {
+    public void quitAndEndOfInputLeaveAndDisconnectFromInGameMode(String ending) throws ClientException {
         client.execute(new Command(Command.Type.PLAY, List.of("1", "white")));
 
         String output = run(ending);
@@ -216,7 +268,8 @@ public class ClientPlayTests {
         assertTrue(client.availableCommands().isEmpty());
         assertThrows(ClientException.class, () -> client.gameForNumber(1));
         assertTrue(facade.logoutTokens.isEmpty());
-        assertEquals(1, facade.joinedGames.size());
+        assertEquals(List.of(new ClientFacadeStub.GameLeave(4021, "private-LOGIN-token")), facade.leftGames);
+        assertTrue(facade.disconnectCalls >= 1);
     }
 
     @ParameterizedTest

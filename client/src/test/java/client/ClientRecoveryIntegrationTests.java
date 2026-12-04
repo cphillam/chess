@@ -28,51 +28,52 @@ public class ClientRecoveryIntegrationTests extends ServerFacadeTestSupport {
     private final List<String> joinBodies = new CopyOnWriteArrayList<>();
 
     @Test
-    public void aMalformedRefreshLeavesTheDisplayedGameAvailableForPlay() throws IOException {
-        String output = run("login Alice secret\nlist\nlist\nplay 1 white\nback\nlogout\nquit\n", LOGIN, ORIGINAL_LIST,
-                new Reply(200, "{\"games\":[{\"gameID\":88,\"gameName\":false}]}"), NO_CONTENT, NO_CONTENT);
+    public void aMalformedRefreshPreservesSelectionAndRecoversWhenWebSocketUpgradeFails() throws IOException {
+        String output = run("login Alice secret\nlist\nlist\nplay 1 white\nlogout\nquit\n", LOGIN, ORIGINAL_LIST,
+                new Reply(200, "{\"games\":[{\"gameID\":88,\"gameName\":false}]}"), NO_CONTENT,
+                new Reply(404, "no ws"), NO_CONTENT);
 
         assertTrue(output.contains("The server returned an invalid response. Please try again."));
-        assertTrue(output.contains("Playing game 1 as White."));
+        assertTrue(output.contains("Joined the seat, but could not open the live game connection. Run list and try again."));
         assertTrue(output.contains("You are signed out."));
-        assertEquals(List.of("POST /session", "GET /game", "GET /game", "PUT /game", "DELETE /session"), requests);
+        assertEquals(List.of("POST /session", "GET /game", "GET /game", "PUT /game", "GET /ws", "DELETE /session"), requests);
         assertEquals(JsonParser.parseString("{\"gameID\":4021,\"playerColor\":\"WHITE\"}"), JsonParser.parseString(joinBodies.getFirst()));
         assertFalse(output.contains("1. false"));
     }
 
     @Test
     public void aStalePlaySelectionCanBeRefreshedAndRetriedWithoutLeavingTheLobby() throws IOException {
-        String output = run("login Alice secret\nlist\nplay 1 white\nhelp\nlist\nplay 1 black\nback\nquit\n",
-                LOGIN, ORIGINAL_LIST, new Reply(400, "{\"message\":\"private missing game\"}"), REFRESHED_LIST, NO_CONTENT);
+        String output = run("login Alice secret\nlist\nplay 1 white\nhelp\nlist\nplay 1 black\nquit\n",
+                LOGIN, ORIGINAL_LIST, new Reply(400, "{\"message\":\"private missing game\"}"),
+                REFRESHED_LIST, NO_CONTENT, new Reply(404, "no ws"));
 
         assertTrue(output.contains("Unable to join that game. Run list to refresh the game list and try again."));
         assertFalse(output.contains("Playing game 1 as White."));
         assertTrue(output.contains("1. Refreshed"));
-        assertTrue(output.contains("Playing game 1 as Black."));
-        assertEquals(2, output.replaceAll("\u001b\\[[0-9;]*m", "").lines()
-                .filter(line -> "hgfedcba".equals(line.replace(" ", ""))).count());
-        assertEquals(List.of("POST /session", "GET /game", "PUT /game", "GET /game", "PUT /game"), requests);
+        assertTrue(output.contains("Joined the seat, but could not open the live game connection."));
+        assertEquals(List.of("POST /session", "GET /game", "PUT /game", "GET /game", "PUT /game", "GET /ws"), requests);
         assertEquals(List.of(4021, 88), joinBodies.stream()
                 .map(body -> JsonParser.parseString(body).getAsJsonObject().get("gameID").getAsInt()).toList());
     }
 
     @ParameterizedTest
     @EnumSource(value = Command.Type.class, names = {"PLAY", "OBSERVE"})
-    public void expiredSelectionsRequireAuthenticationAndANewListBeforePreviewing(Command.Type type) throws IOException {
+    public void expiredSelectionsRequireAuthenticationAndANewListBeforeEnteringGame(Command.Type type) throws IOException {
         String selection = type == Command.Type.PLAY ? "play 1 white" : "observe 1";
         String output = run("login Alice secret\nlist\n" + selection
-                        + "\nhelp\nplay 1 white\nlogin Alice secret\nplay 1 white\nlist\nobserve 1\nback\nquit\n",
+                        + "\nhelp\nplay 1 white\nlogin Alice secret\nplay 1 white\nlist\nobserve 1\nquit\n",
                 LOGIN, ORIGINAL_LIST, new Reply(401, "{\"message\":\"private expired session\"}"),
-                new Reply(200, "{\"username\":\"Alice\",\"authToken\":\"private-second-token\"}"), REFRESHED_LIST, REFRESHED_LIST);
+                new Reply(200, "{\"username\":\"Alice\",\"authToken\":\"private-second-token\"}"),
+                REFRESHED_LIST, REFRESHED_LIST, new Reply(404, "no ws"));
 
         assertTrue(output.contains("Please log in and try again."));
         assertTrue(output.contains("That command is unavailable here."));
         assertTrue(output.contains("Run list before choosing a game."));
         assertFalse(output.contains("Playing game"));
-        assertTrue(output.contains("Observing game 1. White's perspective."));
+        assertTrue(output.contains("Unable to connect to the live game server. Please try again."));
         assertEquals(List.of("POST /session", "GET /game", (type == Command.Type.PLAY ? "PUT" : "GET") + " /game",
-                "POST /session", "GET /game", "GET /game"), requests);
-        assertEquals(List.of("", "private-first-token", "private-first-token", "", "private-second-token", "private-second-token"), tokens);
+                "POST /session", "GET /game", "GET /game", "GET /ws"), requests);
+        assertEquals(List.of("", "private-first-token", "private-first-token", "", "private-second-token", "private-second-token", ""), tokens);
     }
 
     private String run(String input, Reply... replies) throws IOException {

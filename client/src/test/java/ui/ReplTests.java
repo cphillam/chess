@@ -15,6 +15,10 @@ import java.io.StringReader;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -93,14 +97,14 @@ public class ReplTests {
 
     @Test
     public void promptedAndInlineCommandsCanShareOneSession() {
-        String output = run("login\nAlice\nSecret\ncreate Friday Night Chess\nplay\n2\nblack\nobserve 3\nback\nquit\n");
+        String output = run("login\nAlice\nSecret\ncreate Friday Night Chess\nplay\n2\nblack\nobserve 3\nleave\nquit\n");
 
         assertEquals(List.of(
                 new Command(Command.Type.LOGIN, List.of("Alice", "Secret")),
                 new Command(Command.Type.CREATE, List.of("Friday Night Chess")),
                 new Command(Command.Type.PLAY, List.of("2", "black")),
                 new Command(Command.Type.OBSERVE, List.of("3")),
-                new Command(Command.Type.BACK, List.of())), commands);
+                new Command(Command.Type.LEAVE, List.of())), commands);
         assertTrue(output.contains("Game number: "));
         assertTrue(output.contains("Color: "));
     }
@@ -192,6 +196,58 @@ public class ReplTests {
         assertTrue(output.contains("Goodbye!"));
         assertFalse(output.contains("private"));
         assertFalse(output.contains("Exception"));
+    }
+
+    @Test
+    public void asyncMessagesWhileWaitingForInputReprintTheActivePrompt() throws Exception {
+        CountDownLatch promptReady = new CountDownLatch(1);
+        CountDownLatch releaseInput = new CountDownLatch(1);
+        Reader gatedReader = new Reader() {
+            private final StringReader delegate = new StringReader("quit\n");
+            private boolean firstRead = true;
+
+            @Override
+            public int read(char[] cbuf, int off, int len) throws IOException {
+                if (firstRead) {
+                    firstRead = false;
+                    promptReady.countDown();
+                    try {
+                        releaseInput.await(3, TimeUnit.SECONDS);
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return delegate.read(cbuf, off, len);
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+
+        AtomicReference<Consumer<String>> sink = new AtomicReference<>();
+        Repl.CommandHandler handler = new Repl.CommandHandler() {
+            @Override
+            public String execute(Command command) {
+                return "";
+            }
+
+            @Override
+            public void setAsyncOutput(Consumer<String> asyncOutput) {
+                sink.set(asyncOutput);
+            }
+        };
+
+        Thread replThread = new Thread(() -> new Repl(gatedReader, new PrintWriter(transcript), handler).run());
+        replThread.start();
+        assertTrue(promptReady.await(3, TimeUnit.SECONDS));
+        sink.get().accept("Bob joined the game as Black.");
+        releaseInput.countDown();
+        replThread.join(3000);
+
+        String output = transcript.toString();
+        assertTrue(output.contains("chess> " + System.lineSeparator()
+                + "Bob joined the game as Black." + System.lineSeparator() + "chess> "));
     }
 
     private String run(String input) {

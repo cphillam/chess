@@ -34,7 +34,7 @@ public class CommandParserTests {
                 Arguments.of("list", Command.Type.LIST, List.of()),
                 Arguments.of("play 2 BLACK", Command.Type.PLAY, List.of("2", "BLACK")),
                 Arguments.of("observe 3", Command.Type.OBSERVE, List.of("3")),
-                Arguments.of("back", Command.Type.BACK, List.of()));
+                Arguments.of("leave", Command.Type.LEAVE, List.of()));
     }
 
     @ParameterizedTest
@@ -105,7 +105,7 @@ public class CommandParserTests {
                 Arguments.of("quit extra", Command.Type.QUIT),
                 Arguments.of("logout extra", Command.Type.LOGOUT),
                 Arguments.of("list extra", Command.Type.LIST),
-                Arguments.of("back extra", Command.Type.BACK),
+                Arguments.of("leave extra", Command.Type.LEAVE),
                 Arguments.of("login \"\" Secret", Command.Type.LOGIN),
                 Arguments.of("register Alice \" \" alice@example.com", Command.Type.REGISTER),
                 Arguments.of("create \"\"", Command.Type.CREATE));

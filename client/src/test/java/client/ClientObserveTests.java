@@ -35,18 +35,20 @@ public class ClientObserveTests {
 
     @ParameterizedTest
     @ValueSource(strings = {"1", "2", " 2 "})
-    public void openAndFullGamesCanBeObservedFromWhite(String number) throws ClientException {
-        String preview = observe(number);
+    public void openAndFullGamesCanBeObservedLiveFromWhite(String number) throws ClientException {
+        String view = observe(number);
 
-        assertTrue(preview.startsWith("Observing game " + number.strip() + ". White's perspective."));
-        assertEquals(2, preview.replaceAll("\u001b\\[[0-9;]*m", "").lines()
+        assertTrue(view.startsWith("Observing game " + number.strip() + ". White's perspective."));
+        assertEquals(2, view.replaceAll("\u001b\\[[0-9;]*m", "").lines()
                 .filter(line -> "abcdefgh".equals(line.replace(" ", ""))).count());
         assertEquals(List.of("private-LOGIN-token", "private-LOGIN-token"), facade.listTokens);
-        assertEquals(ChessClient.State.BOARD_PREVIEW, client.getState());
-        assertEquals(List.of(Command.Type.HELP, Command.Type.BACK, Command.Type.QUIT), client.availableCommands());
-        assertFalse(preview.contains("7314"));
-        assertFalse(preview.contains("96"));
-        assertFalse(preview.contains("private"));
+        assertEquals(1, facade.connectedGames.size());
+        assertTrue(client.isObserving());
+        assertEquals(ChessClient.State.IN_GAME, client.getState());
+        assertTrue(client.availableCommands().containsAll(List.of(Command.Type.HELP, Command.Type.LEAVE, Command.Type.QUIT)));
+        assertFalse(view.contains("7314"));
+        assertFalse(view.contains("96"));
+        assertFalse(view.contains("private"));
     }
 
     @Test
@@ -56,12 +58,13 @@ public class ClientObserveTests {
         facade.games = List.of(new GameSummary(8000, null, null, "New game"), second, first);
 
         assertTrue(observe("1").contains("Observing game 1."));
-        client.execute(new Command(Command.Type.BACK, List.of()));
+        client.execute(new Command(Command.Type.LEAVE, List.of()));
 
         assertEquals(first, client.gameForNumber(1));
         assertEquals(second, client.gameForNumber(2));
         assertThrows(ClientException.class, () -> client.gameForNumber(3));
         assertTrue(client.availableCommands().contains(Command.Type.OBSERVE));
+        assertEquals(List.of(new ClientFacadeStub.GameLeave(7314, "private-LOGIN-token")), facade.leftGames);
         assertTrue(facade.logoutTokens.isEmpty());
         assertEquals(2, facade.listTokens.size());
     }
@@ -75,6 +78,7 @@ public class ClientObserveTests {
         assertEquals(ClientException.Kind.BAD_REQUEST, error.getKind());
         assertEquals("That game is no longer available. Run list to refresh the game list.", error.getMessage());
         assertEquals(ChessClient.State.SIGNED_IN, client.getState());
+        assertTrue(facade.connectedGames.isEmpty());
         assertEquals(7314, client.gameForNumber(1).gameID());
         client.execute(new Command(Command.Type.LIST, List.of()));
         assertTrue(observe("1").contains("Observing game 1."));
@@ -88,6 +92,7 @@ public class ClientObserveTests {
 
         assertEquals(ClientException.Kind.BAD_REQUEST, error.getKind());
         assertEquals(1, facade.listTokens.size());
+        assertTrue(facade.connectedGames.isEmpty());
         assertEquals(ChessClient.State.SIGNED_IN, client.getState());
     }
 
@@ -138,26 +143,27 @@ public class ClientObserveTests {
     }
 
     @Test
-    public void promptedAndInlineObservationUsePreviewHelpAndReturnToTheLobby() {
-        String output = run("help\nobserve\n2\nhelp\nback\nObSeRvE 1\nback\nquit\n");
+    public void promptedAndInlineObservationUseInGameHelpAndLeaveToTheLobby() {
+        String output = run("help\nobserve\n2\nhelp\nleave\nObSeRvE 1\nleave\nquit\n");
 
         assertTrue(output.contains("observe <game number>"));
         assertTrue(output.contains("Game number: "));
         assertTrue(output.contains("Observing game 2. White's perspective."));
         assertTrue(output.contains("Observing game 1. White's perspective."));
-        String help = output.substring(output.indexOf("board preview> "), output.indexOf("Returned to the lobby."));
+        String help = output.substring(output.indexOf("in game> "), output.indexOf("Left the game and returned to the lobby."));
         assertTrue(help.contains("help -"));
-        assertTrue(help.contains("back -"));
+        assertTrue(help.contains("leave -"));
         assertTrue(help.contains("quit -"));
         assertFalse(help.contains("observe <"));
         assertFalse(help.contains("play <"));
         assertEquals(3, facade.listTokens.size());
+        assertEquals(2, facade.leftGames.size());
         assertEquals(ChessClient.State.QUIT, client.getState());
     }
 
     @Test
-    public void invalidObservationInputRecoversBeforeRequestingAPreview() {
-        String output = run("observe 1 white\nobserve wrong\nobserve 0\nobserve 2\nback\nquit\n");
+    public void invalidObservationInputRecoversBeforeOpeningAConnection() {
+        String output = run("observe 1 white\nobserve wrong\nobserve 0\nobserve 2\nleave\nquit\n");
 
         assertTrue(output.contains("Usage: observe <game number>"));
         assertTrue(output.contains("Enter a whole game number from the latest list."));
@@ -176,7 +182,7 @@ public class ClientObserveTests {
         assertTrue(output.contains("Unable to connect to the server."));
         assertTrue(output.contains("observe <game number>"));
         assertFalse(output.contains("Observing game"));
-        assertFalse(output.contains("board preview> "));
+        assertFalse(output.contains("in game> "));
         assertFalse(output.contains("♔"));
         assertFalse(output.contains("private"));
         assertFalse(output.contains("Exception"));
@@ -184,11 +190,12 @@ public class ClientObserveTests {
 
     @ParameterizedTest
     @ValueSource(strings = {"quit\n", ""})
-    public void observerPreviewExitsOnQuitOrEndOfInput(String ending) throws ClientException {
+    public void observerExitsCleanlyOnQuitOrEndOfInput(String ending) throws ClientException {
         observe("1");
 
         assertTrue(run(ending).contains("Goodbye!"));
         assertEquals(ChessClient.State.QUIT, client.getState());
+        assertEquals(List.of(new ClientFacadeStub.GameLeave(7314, "private-LOGIN-token")), facade.leftGames);
         assertThrows(ClientException.class, () -> client.gameForNumber(1));
         assertTrue(facade.logoutTokens.isEmpty());
     }

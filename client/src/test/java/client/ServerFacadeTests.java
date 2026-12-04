@@ -1,5 +1,8 @@
 package client;
 
+import chess.ChessGame;
+import chess.ChessMove;
+import chess.ChessPosition;
 import com.google.gson.JsonParser;
 import model.AuthData;
 import org.junit.jupiter.api.Test;
@@ -9,6 +12,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import websocket.messages.ErrorMessage;
+import websocket.messages.LoadGameMessage;
+import websocket.messages.NotificationMessage;
 
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -486,6 +492,129 @@ public class ServerFacadeTests extends ServerFacadeTestSupport {
         assertEquals(kind, error.getKind());
         assertFalse(error.getMessage().contains("private"));
         assertFalse(error.getMessage().contains(Integer.toString(status)));
+    }
+
+    @Test
+    public void connectMoveResignAndLeaveBroadcastLiveUpdatesAndFreeThePlayerSeat() throws Exception {
+        AuthData alice = facade.register("alice", "secret", "alice@example.com");
+        AuthData bob = facade.register("bob", "secret", "bob@example.com");
+        int gameID = facade.createGame("Live Match", alice.authToken());
+        facade.joinGame(gameID, "WHITE", alice.authToken());
+
+        ServerFacade observerFacade = new ServerFacade(serverURL.toString());
+        RecordingServerObserver aliceObserver = new RecordingServerObserver();
+        RecordingServerObserver bobObserver = new RecordingServerObserver();
+        try {
+            facade.connectToGame(gameID, alice.authToken(), aliceObserver);
+            assertNotNull(aliceObserver.awaitMessage(LoadGameMessage.class).getGame());
+
+            observerFacade.connectToGame(gameID, bob.authToken(), bobObserver);
+            assertNotNull(bobObserver.awaitMessage(LoadGameMessage.class).getGame());
+            assertTrue(aliceObserver.awaitMessage(NotificationMessage.class).getMessage().contains("bob"));
+
+            ChessMove opening = new ChessMove(new ChessPosition(2, 5), new ChessPosition(4, 5), null);
+            facade.makeMove(gameID, opening, alice.authToken());
+            assertEquals(ChessGame.TeamColor.BLACK, aliceObserver.awaitMessage(LoadGameMessage.class).getGame().getTeamTurn());
+            assertEquals(ChessGame.TeamColor.BLACK, bobObserver.awaitMessage(LoadGameMessage.class).getGame().getTeamTurn());
+            assertTrue(bobObserver.awaitMessage(NotificationMessage.class).getMessage().contains("e4"));
+
+            facade.resignGame(gameID, alice.authToken());
+            assertTrue(aliceObserver.awaitMessage(NotificationMessage.class).getMessage().contains("resigned"));
+            assertTrue(bobObserver.awaitMessage(NotificationMessage.class).getMessage().contains("resigned"));
+
+            facade.makeMove(gameID, new ChessMove(new ChessPosition(2, 4), new ChessPosition(4, 4), null), alice.authToken());
+            assertTrue(aliceObserver.awaitMessage(ErrorMessage.class).getErrorMessage().toLowerCase().contains("error"));
+
+            facade.leaveGame(gameID, alice.authToken());
+            assertTrue(bobObserver.awaitMessage(NotificationMessage.class).getMessage().contains("left"));
+            assertEquals(List.of(new GameSummary(gameID, null, null, "Live Match")), facade.listGames(bob.authToken()));
+            assertNull(aliceObserver.pollDisconnect(150));
+        } finally {
+            facade.disconnectGame();
+            observerFacade.disconnectGame();
+        }
+    }
+
+    @Test
+    public void reconnectingReplacesPreviousWebSocketWithoutUnexpectedDisconnect() throws Exception {
+        AuthData alice = facade.register("alice", "secret", "alice@example.com");
+        int firstGame = facade.createGame("First", alice.authToken());
+        int secondGame = facade.createGame("Second", alice.authToken());
+        RecordingServerObserver firstObserver = new RecordingServerObserver();
+        RecordingServerObserver secondObserver = new RecordingServerObserver();
+        try {
+            facade.connectToGame(firstGame, alice.authToken(), firstObserver);
+            assertNotNull(firstObserver.awaitMessage(LoadGameMessage.class).getGame());
+
+            facade.connectToGame(secondGame, alice.authToken(), secondObserver);
+            assertNotNull(secondObserver.awaitMessage(LoadGameMessage.class).getGame());
+            assertNull(firstObserver.pollDisconnect(150));
+        } finally {
+            facade.disconnectGame();
+            facade.disconnectGame();
+        }
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "\t"})
+    public void webSocketOperationsRejectMissingOrBlankAuthTokens(String token) {
+        ChessMove move = new ChessMove(new ChessPosition(2, 5), new ChessPosition(4, 5), null);
+        RecordingServerObserver observer = new RecordingServerObserver();
+
+        assertEquals(ClientException.Kind.UNAUTHORIZED,
+                assertThrows(ClientException.class, () -> facade.connectToGame(1, token, observer)).getKind());
+        assertEquals(ClientException.Kind.UNAUTHORIZED,
+                assertThrows(ClientException.class, () -> facade.makeMove(1, move, token)).getKind());
+        assertEquals(ClientException.Kind.UNAUTHORIZED,
+                assertThrows(ClientException.class, () -> facade.leaveGame(1, token)).getKind());
+        assertEquals(ClientException.Kind.UNAUTHORIZED,
+                assertThrows(ClientException.class, () -> facade.resignGame(1, token)).getKind());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -1, -99})
+    public void webSocketOperationsRejectNonPositiveGameIDsAndNullMoves(int invalidID) {
+        ChessMove move = new ChessMove(new ChessPosition(2, 5), new ChessPosition(4, 5), null);
+        RecordingServerObserver observer = new RecordingServerObserver();
+
+        assertEquals(ClientException.Kind.BAD_REQUEST,
+                assertThrows(ClientException.class, () -> facade.connectToGame(invalidID, "token", observer)).getKind());
+        assertEquals(ClientException.Kind.BAD_REQUEST,
+                assertThrows(ClientException.class, () -> facade.makeMove(invalidID, move, "token")).getKind());
+        assertEquals(ClientException.Kind.BAD_REQUEST,
+                assertThrows(ClientException.class, () -> facade.leaveGame(invalidID, "token")).getKind());
+        assertEquals(ClientException.Kind.BAD_REQUEST,
+                assertThrows(ClientException.class, () -> facade.resignGame(invalidID, "token")).getKind());
+        assertEquals(ClientException.Kind.BAD_REQUEST,
+                assertThrows(ClientException.class, () -> facade.makeMove(1, null, "token")).getKind());
+    }
+
+    @Test
+    public void sendingWebSocketCommandsWithoutAnOpenConnectionFailsCleanly() {
+        facade.disconnectGame();
+        ChessMove move = new ChessMove(new ChessPosition(2, 5), new ChessPosition(4, 5), null);
+
+        assertEquals(ClientException.Kind.CONNECTION_ERROR,
+                assertThrows(ClientException.class, () -> facade.makeMove(1, move, "token")).getKind());
+        assertEquals(ClientException.Kind.CONNECTION_ERROR,
+                assertThrows(ClientException.class, () -> facade.leaveGame(1, "token")).getKind());
+        assertEquals(ClientException.Kind.CONNECTION_ERROR,
+                assertThrows(ClientException.class, () -> facade.resignGame(1, "token")).getKind());
+    }
+
+    @Test
+    public void connectToGameReportsOfflineServerWithConnectionError() throws Exception {
+        ServerFacade offline;
+        try (ServerSocket listener = new ServerSocket(0)) {
+            offline = new ServerFacade(listener.getLocalPort());
+        }
+
+        ClientException error = assertThrows(ClientException.class,
+                () -> offline.connectToGame(1, "token", new RecordingServerObserver()));
+
+        assertEquals(ClientException.Kind.CONNECTION_ERROR, error.getKind());
+        assertEquals("Unable to connect to the live game server. Please try again.", error.getMessage());
     }
 
 }
