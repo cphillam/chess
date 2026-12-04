@@ -245,6 +245,36 @@ public class SqlGameStatePersistenceTests extends SqlTestSupport {
         }
     }
 
+    @Test
+    public void checkmateAndStalemateMovesPersistGameOverAcrossRestart() throws Exception {
+        AuthDAO authDAO = new SqlAuthDAO();
+        authDAO.createAuth(new AuthData("alice-token", "alice"));
+        authDAO.createAuth(new AuthData("bob-token", "bob"));
+        GameService service = new GameService(gameDAO, authDAO);
+
+        int mateID = gameDAO.createGame(new GameData(0, "alice", "bob", "Fools Mate", new ChessGame()));
+        service.makeMove("alice-token", mateID, new ChessMove(new ChessPosition(2, 6), new ChessPosition(3, 6), null));
+        service.makeMove("bob-token", mateID, new ChessMove(new ChessPosition(7, 5), new ChessPosition(5, 5), null));
+        service.makeMove("alice-token", mateID, new ChessMove(new ChessPosition(2, 7), new ChessPosition(4, 7), null));
+        service.makeMove("bob-token", mateID, new ChessMove(new ChessPosition(8, 4), new ChessPosition(4, 8), null));
+
+        ChessBoard staleBoard = new ChessBoard();
+        place(staleBoard, TeamColor.WHITE, PieceType.KING, 1, 8);
+        place(staleBoard, TeamColor.BLACK, PieceType.KING, 2, 6);
+        place(staleBoard, TeamColor.BLACK, PieceType.QUEEN, 4, 7);
+        int staleID = gameDAO.createGame(new GameData(0, "alice", "bob", "Stale", gameWithBoard(staleBoard, TeamColor.BLACK)));
+        service.makeMove("bob-token", staleID, new ChessMove(new ChessPosition(4, 7), new ChessPosition(3, 7), null));
+
+        GameService restarted = new GameService(new SqlGameDAO(), new SqlAuthDAO());
+        assertTrue(new SqlGameDAO().getGame(mateID).game().isGameOver());
+        assertTrue(new SqlGameDAO().getGame(staleID).game().isGameOver());
+        assertThrows(InvalidMoveException.class,
+                () -> restarted.makeMove("alice-token", mateID,
+                        new ChessMove(new ChessPosition(2, 5), new ChessPosition(4, 5), null)));
+        assertThrows(InvalidMoveException.class, () -> restarted.resignGame("alice-token", mateID));
+        assertThrows(InvalidMoveException.class, () -> restarted.resignGame("alice-token", staleID));
+    }
+
     private ChessGame castlingGame(TeamColor color) {
         ChessBoard board = new ChessBoard();
         int row = homeRow(color);

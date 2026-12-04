@@ -1,5 +1,6 @@
 package server.websocket;
 
+import chess.ChessGame;
 import chess.ChessMove;
 import chess.ChessPosition;
 import chess.InvalidMoveException;
@@ -111,10 +112,10 @@ public class WebSocketHandler {
             return;
         }
         switch (command.getCommandType()) {
+            case CONNECT -> handleConnect(context, command);
             case MAKE_MOVE -> handleMakeMove(context, (MakeMoveCommand) command);
             case LEAVE -> handleLeave(context, command);
             case RESIGN -> handleResign(context, command);
-            default -> sendError(context, "Error: " + command.getCommandType() + " is not implemented yet.");
         }
     }
 
@@ -152,11 +153,31 @@ public class WebSocketHandler {
             return;
         }
 
-        connections.broadcastMoveOutcome(
-                moveResult.game().gameID(),
-                context.sessionId(),
-                new LoadGameMessage(moveResult.gameSnapshot()),
-                new NotificationMessage(formatMoveNotification(moveResult)));
+        LoadGameMessage loadGame = new LoadGameMessage(moveResult.gameSnapshot());
+        NotificationMessage moveNote = new NotificationMessage(formatMoveNotification(moveResult));
+        NotificationMessage statusNote = formatStatusNotification(moveResult);
+        if (statusNote != null) {
+            connections.broadcastMoveOutcome(
+                    moveResult.game().gameID(), context.sessionId(), loadGame, moveNote, statusNote);
+        } else {
+            connections.broadcastMoveOutcome(
+                    moveResult.game().gameID(), context.sessionId(), loadGame, moveNote);
+        }
+    }
+
+    private NotificationMessage formatStatusNotification(GameService.MoveResult result) {
+        String colorLabel = result.defendingColor() == ChessGame.TeamColor.WHITE ? "White" : "Black";
+        String target = result.defendingUsername() != null
+                ? result.defendingUsername() + " (" + colorLabel + ")"
+                : colorLabel;
+        return switch (result.status()) {
+            case CHECK -> new NotificationMessage(target + " is in check.");
+            case CHECKMATE -> new NotificationMessage(
+                    target + " is in checkmate. " + result.moverUsername() + " wins!");
+            case STALEMATE -> new NotificationMessage(
+                    target + " is in stalemate. The game is a draw.");
+            case NONE -> null;
+        };
     }
 
     private boolean verifyConnectedParticipant(WsContext context, GameService.AuthorizedGame authorized) {

@@ -109,15 +109,19 @@ public class GameService {
             ChessGame updatedChessGame = new ChessGame(stored.game());
             updatedChessGame.makeMove(move);
 
+            TeamColor defendingColor = updatedChessGame.getTeamTurn();
+            MoveStatus status = evaluateMoveStatus(updatedChessGame, defendingColor);
+            if (status == MoveStatus.CHECKMATE || status == MoveStatus.STALEMATE) {
+                updatedChessGame.setGameOver(true);
+            }
+
             GameData updatedData = new GameData(
                     stored.gameID(), stored.whiteUsername(), stored.blackUsername(), stored.gameName(), updatedChessGame);
             gameDAO.updateGame(updatedData);
 
-            TeamColor defendingColor = updatedChessGame.getTeamTurn();
             String defendingUser = defendingColor == TeamColor.WHITE
                     ? updatedData.whiteUsername()
                     : updatedData.blackUsername();
-            MoveStatus status = evaluateMoveStatus(updatedChessGame, defendingColor);
             return new MoveResult(
                     auth.username(), moverColor, movingPiece, move, updatedData,
                     new ChessGame(updatedChessGame), status, defendingColor, defendingUser);
