@@ -34,11 +34,16 @@ public class CommandParserTests {
                 Arguments.of("list", Command.Type.LIST, List.of()),
                 Arguments.of("play 2 BLACK", Command.Type.PLAY, List.of("2", "BLACK")),
                 Arguments.of("observe 3", Command.Type.OBSERVE, List.of("3")),
+                Arguments.of("redraw", Command.Type.REDRAW, List.of()),
+                Arguments.of("highlight e2", Command.Type.HIGHLIGHT, List.of("e2")),
+                Arguments.of("move e2 e4", Command.Type.MOVE, List.of("e2", "e4")),
+                Arguments.of("move e7 e8 queen", Command.Type.MOVE, List.of("e7", "e8", "queen")),
+                Arguments.of("resign", Command.Type.RESIGN, List.of()),
                 Arguments.of("leave", Command.Type.LEAVE, List.of()));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"register", "login", "create", "play", "observe"})
+    @ValueSource(strings = {"register", "login", "create", "play", "observe", "highlight", "move"})
     public void commandsWithoutFieldsCanBePrompted(String line) {
         Command command = parser.parse(line);
 
@@ -106,6 +111,12 @@ public class CommandParserTests {
                 Arguments.of("logout extra", Command.Type.LOGOUT),
                 Arguments.of("list extra", Command.Type.LIST),
                 Arguments.of("leave extra", Command.Type.LEAVE),
+                Arguments.of("redraw extra", Command.Type.REDRAW),
+                Arguments.of("resign extra", Command.Type.RESIGN),
+                Arguments.of("highlight e2 extra", Command.Type.HIGHLIGHT),
+                Arguments.of("move e2", Command.Type.MOVE),
+                Arguments.of("move e7 e8 queen extra", Command.Type.MOVE),
+                Arguments.of("move \"\" e4", Command.Type.MOVE),
                 Arguments.of("login \"\" Secret", Command.Type.LOGIN),
                 Arguments.of("register Alice \" \" alice@example.com", Command.Type.REGISTER),
                 Arguments.of("create \"\"", Command.Type.CREATE));

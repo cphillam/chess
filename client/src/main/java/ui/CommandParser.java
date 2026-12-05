@@ -22,7 +22,8 @@ public class CommandParser {
         if (type == Command.Type.CREATE && !arguments.isEmpty()) {
             arguments = List.of(String.join(" ", arguments));
         }
-        if ((!arguments.isEmpty() && arguments.size() != type.fields().size())
+        if ((!arguments.isEmpty()
+                && (arguments.size() < type.fields().size() || arguments.size() > type.maxArguments()))
                 || arguments.stream().anyMatch(String::isBlank)) {
             throw new IllegalArgumentException("Usage: " + type.usage());
         }

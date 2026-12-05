@@ -103,15 +103,10 @@ public class ServerFacade {
     public void leaveGame(int gameID, String authToken) throws ClientException {
         UserGameCommand leave = new UserGameCommand(
                 CommandType.LEAVE, requireWebSocketAuth(authToken), requireValidGameID(gameID));
-        synchronized (webSocketLock) {
-            try {
-                sendWebSocketCommand(leave);
-                if (webSocket != null) {
-                    webSocket.awaitServerRoundTrip();
-                }
-            } finally {
-                disconnectGame();
-            }
+        try {
+            sendWebSocketCommand(leave);
+        } finally {
+            disconnectGame();
         }
     }
 
@@ -130,13 +125,16 @@ public class ServerFacade {
     }
 
     private void sendWebSocketCommand(UserGameCommand command) throws ClientException {
+        WebSocketCommunicator target;
         synchronized (webSocketLock) {
             if (webSocket == null || !webSocket.isOpen()) {
                 throw new ClientException(ClientException.Kind.CONNECTION_ERROR,
                         "The game connection is closed. Return to the lobby and rejoin.");
             }
             webSocket.sendCommand(command);
+            target = webSocket;
         }
+        target.awaitServerRoundTrip();
     }
 
     private String requireWebSocketAuth(String authToken) throws ClientException {

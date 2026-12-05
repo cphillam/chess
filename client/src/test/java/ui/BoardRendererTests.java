@@ -12,6 +12,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -178,6 +179,48 @@ public class BoardRendererTests {
     public void missingBoardOrPerspectiveIsRejected() {
         assertThrows(NullPointerException.class, () -> BoardRenderer.render(null, TeamColor.WHITE));
         assertThrows(NullPointerException.class, () -> BoardRenderer.render(new ChessBoard(), null));
+        assertThrows(NullPointerException.class, () -> BoardRenderer.render(null, TeamColor.WHITE, null, Set.of()));
+        assertThrows(NullPointerException.class, () -> BoardRenderer.render(new ChessBoard(), null, null, Set.of()));
+    }
+
+    @Test
+    public void nullSelectionAndNullHighlightsMatchStandardBoardRendering() {
+        ChessBoard board = new ChessBoard();
+        board.resetBoard();
+
+        assertEquals(BoardRenderer.render(board, TeamColor.WHITE),
+                BoardRenderer.render(board, TeamColor.WHITE, null, null));
+        assertEquals(BoardRenderer.render(board, TeamColor.BLACK),
+                BoardRenderer.render(board, TeamColor.BLACK, null, Set.of()));
+    }
+
+    @ParameterizedTest
+    @EnumSource(TeamColor.class)
+    public void selectedAndLegalDestinationSquaresUseDistinctOrientedHighlightColors(TeamColor perspective) {
+        ChessBoard board = new ChessBoard();
+        board.resetBoard();
+        ChessPosition selected = new ChessPosition(2, 5); // e2 (light square: 2+5=7)
+        Set<ChessPosition> destinations = Set.of(
+                new ChessPosition(3, 5), // e3 (dark square: 3+5=8)
+                new ChessPosition(4, 5), // e4 (light square: 4+5=9)
+                selected);               // selected square takes precedence over destination highlight
+
+        String output = BoardRenderer.render(board, perspective, selected, destinations);
+        List<List<StyledCharacter>> lines = styledLines(output);
+
+        int eCol = perspective == TeamColor.WHITE ? 4 : 3;
+        int e2Row = perspective == TeamColor.WHITE ? 6 : 1;
+        int e3Row = perspective == TeamColor.WHITE ? 5 : 2;
+        int e4Row = perspective == TeamColor.WHITE ? 4 : 3;
+        int d2Col = perspective == TeamColor.WHITE ? 3 : 4;
+
+        assertEquals(12, squareColor(lines, e2Row, eCol));
+        assertEquals(22, squareColor(lines, e3Row, eCol));
+        assertEquals(46, squareColor(lines, e4Row, eCol));
+        assertEquals(235, squareColor(lines, e2Row, d2Col));
+        assertEquals('♙', lines.get(e2Row + 1).get(4 + eCol * 3).character());
+        assertEquals(15, lines.get(e2Row + 1).get(4 + eCol * 3).foreground());
+        assertTrue(output.lines().allMatch(line -> line.endsWith(RESET)));
     }
 
     private List<String> plainLines(String output) {

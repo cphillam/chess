@@ -2,6 +2,10 @@ package client;
 
 import chess.ChessGame;
 import chess.ChessGame.TeamColor;
+import chess.ChessMove;
+import chess.ChessPiece;
+import chess.ChessPiece.PieceType;
+import chess.ChessPosition;
 import model.AuthData;
 import ui.BoardRenderer;
 import ui.LobbyRenderer;
@@ -12,8 +16,11 @@ import websocket.messages.NotificationMessage;
 import websocket.messages.ServerMessage;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -42,6 +49,7 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
     private PendingGameConnect pendingConnect;
     private Consumer<String> asyncOutput = ignored -> {
     };
+    private Repl.Prompter prompter = ignored -> null;
 
     public ChessClient(ServerFacade facade) {
         this.facade = facade;
@@ -58,14 +66,44 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
     }
 
     @Override
+    public void setPrompter(Repl.Prompter prompter) {
+        this.prompter = prompter != null ? prompter : ignored -> null;
+    }
+
+    @Override
     public List<Command.Type> availableCommands() {
-        return switch (state) {
-            case SIGNED_OUT -> List.of(Command.Type.HELP, Command.Type.QUIT, Command.Type.REGISTER, Command.Type.LOGIN);
-            case SIGNED_IN -> List.of(Command.Type.HELP, Command.Type.QUIT, Command.Type.LOGOUT,
-                    Command.Type.CREATE, Command.Type.LIST, Command.Type.PLAY, Command.Type.OBSERVE);
-            case IN_GAME -> List.of(Command.Type.HELP, Command.Type.LEAVE, Command.Type.QUIT);
-            case QUIT -> List.of();
-        };
+        synchronized (stateLock) {
+            return switch (state) {
+                case SIGNED_OUT -> List.of(
+                        Command.Type.HELP, Command.Type.QUIT, Command.Type.REGISTER, Command.Type.LOGIN);
+                case SIGNED_IN -> List.of(
+                        Command.Type.HELP, Command.Type.QUIT, Command.Type.LOGOUT,
+                        Command.Type.CREATE, Command.Type.LIST, Command.Type.PLAY, Command.Type.OBSERVE);
+                case IN_GAME -> observing
+                        ? List.of(
+                        Command.Type.HELP, Command.Type.REDRAW, Command.Type.HIGHLIGHT,
+                        Command.Type.LEAVE, Command.Type.QUIT)
+                        : List.of(
+                        Command.Type.HELP, Command.Type.REDRAW, Command.Type.HIGHLIGHT,
+                        Command.Type.MOVE, Command.Type.RESIGN, Command.Type.LEAVE, Command.Type.QUIT);
+                case QUIT -> List.of();
+            };
+        }
+    }
+
+    @Override
+    public String unavailableCommandMessage(Command.Type type) {
+        synchronized (stateLock) {
+            if (state == State.IN_GAME && observing) {
+                if (type == Command.Type.MOVE) {
+                    return "Observers cannot make moves.";
+                }
+                if (type == Command.Type.RESIGN) {
+                    return "Observers cannot resign.";
+                }
+            }
+        }
+        return "That command is unavailable here. Type help to see available commands.";
     }
 
     @Override
@@ -81,11 +119,12 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
     @Override
     public String execute(Command command) throws ClientException {
         if (!availableCommands().contains(command.type())) {
-            throw new ClientException(ClientException.Kind.BAD_REQUEST,
-                    "That command is unavailable here. Type help to see available commands.");
+            throw new ClientException(ClientException.Kind.BAD_REQUEST, unavailableCommandMessage(command.type()));
         }
         List<String> arguments = command.arguments();
-        if (arguments.size() != command.type().fields().size() || arguments.stream().anyMatch(String::isBlank)) {
+        if (arguments.size() < command.type().fields().size()
+                || arguments.size() > command.type().maxArguments()
+                || arguments.stream().anyMatch(String::isBlank)) {
             throw new ClientException(ClientException.Kind.BAD_REQUEST, "Usage: " + command.type().usage());
         }
         try {
@@ -105,6 +144,7 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
             return;
         }
         String toPrint = null;
+        boolean disconnectAfterError = false;
         synchronized (stateLock) {
             if (pendingConnect != null) {
                 pendingConnect.accept(message);
@@ -118,9 +158,26 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
                 toPrint = BoardRenderer.render(currentGame.getBoard(), perspective);
             } else if (message instanceof NotificationMessage notification) {
                 toPrint = sanitizeServerNotification(notification.getMessage());
+                if (currentGame != null && toPrint.toLowerCase(Locale.ROOT).endsWith("resigned the game.")) {
+                    currentGame.setGameOver(true);
+                }
             } else if (message instanceof ErrorMessage error) {
-                toPrint = handleAsyncServerErrorLocked(error.getErrorMessage());
+                String raw = error.getErrorMessage();
+                String lower = raw == null ? "" : raw.toLowerCase(Locale.ROOT);
+                if (lower.contains("unauthorized")) {
+                    clearActiveGameLocked();
+                    session = null;
+                    listedGames = null;
+                    state = State.SIGNED_OUT;
+                    disconnectAfterError = true;
+                    toPrint = "Your session expired. Please log in and try again.";
+                } else {
+                    toPrint = translateGameplayError(lower);
+                }
             }
+        }
+        if (disconnectAfterError) {
+            facade.disconnectGame();
         }
         if (toPrint != null && !toPrint.isBlank()) {
             asyncOutput.accept(toPrint);
@@ -170,6 +227,10 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
             case LIST -> listGames();
             case PLAY -> play(arguments.get(0), arguments.get(1));
             case OBSERVE -> observe(arguments.getFirst());
+            case REDRAW -> redrawBoard();
+            case HIGHLIGHT -> highlightMoves(arguments.getFirst());
+            case MOVE -> makeMove(arguments);
+            case RESIGN -> resign();
             case LEAVE -> leave();
             case QUIT -> {
                 exit();
@@ -281,6 +342,117 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
                         : "Joined the seat, but could not load the live game. Run list and try again.");
     }
 
+    private String redrawBoard() throws ClientException {
+        ChessGame snapshot;
+        TeamColor view;
+        synchronized (stateLock) {
+            if (currentGame == null) {
+                throw new ClientException(ClientException.Kind.BAD_REQUEST, "No active game board is loaded.");
+            }
+            snapshot = new ChessGame(currentGame);
+            view = perspective;
+        }
+        return BoardRenderer.render(snapshot.getBoard(), view);
+    }
+
+    private String highlightMoves(String squareText) throws ClientException {
+        ChessPosition selected = parseSquare(squareText);
+        ChessGame snapshot;
+        TeamColor view;
+        synchronized (stateLock) {
+            if (currentGame == null) {
+                throw new ClientException(ClientException.Kind.BAD_REQUEST, "No active game board is loaded.");
+            }
+            snapshot = new ChessGame(currentGame);
+            view = perspective;
+        }
+        if (snapshot.getBoard().getPiece(selected) == null) {
+            throw new ClientException(ClientException.Kind.BAD_REQUEST,
+                    "There is no piece on " + formatSquare(selected) + ".");
+        }
+        Collection<ChessMove> legalMoves = snapshot.validMoves(selected);
+        Set<ChessPosition> destinations = new HashSet<>();
+        if (legalMoves != null) {
+            for (ChessMove move : legalMoves) {
+                destinations.add(move.getEndPosition());
+            }
+        }
+        return BoardRenderer.render(snapshot.getBoard(), view, selected, destinations);
+    }
+
+    private String makeMove(List<String> arguments) throws ClientException {
+        ChessPosition start = parseSquare(arguments.get(0));
+        ChessPosition end = parseSquare(arguments.get(1));
+        ChessGame snapshot;
+        int gameID;
+        String authToken;
+        synchronized (stateLock) {
+            snapshot = currentGame == null ? null : new ChessGame(currentGame);
+            gameID = activeGameID;
+            authToken = session == null ? null : session.authToken();
+        }
+        PieceType promotion = resolvePromotionPiece(arguments, snapshot, start, end);
+        if (promotion == null && arguments.size() == 2 && requiresInteractivePromotion(snapshot, start, end)) {
+            String choice = prompter.prompt("Promotion piece (queen/rook/bishop/knight): ");
+            if (choice == null) {
+                return "";
+            }
+            promotion = parsePromotionPiece(choice);
+        }
+        facade.makeMove(gameID, new ChessMove(start, end, promotion), authToken);
+        return "";
+    }
+
+    private PieceType resolvePromotionPiece(
+            List<String> arguments, ChessGame snapshot, ChessPosition start, ChessPosition end)
+            throws ClientException {
+        if (arguments.size() < 3) {
+            return null;
+        }
+        PieceType promotion = parsePromotionPiece(arguments.get(2));
+        ChessPiece moving = snapshot == null || snapshot.getBoard() == null
+                ? null
+                : snapshot.getBoard().getPiece(start);
+        if ((end.getRow() != 1 && end.getRow() != 8)
+                || (moving != null && moving.getPieceType() != PieceType.PAWN)) {
+            throw new ClientException(ClientException.Kind.BAD_REQUEST,
+                    "Only pawns reaching the back rank can promote.");
+        }
+        return promotion;
+    }
+
+    private boolean requiresInteractivePromotion(ChessGame snapshot, ChessPosition start, ChessPosition end) {
+        if (snapshot == null || snapshot.isGameOver() || snapshot.getBoard() == null) {
+            return false;
+        }
+        ChessPiece moving = snapshot.getBoard().getPiece(start);
+        if (moving == null || moving.getPieceType() != PieceType.PAWN || moving.getTeamColor() != snapshot.getTeamTurn()) {
+            return false;
+        }
+        Collection<ChessMove> legalMoves = snapshot.validMoves(start);
+        return legalMoves != null && legalMoves.stream()
+                .anyMatch(move -> end.equals(move.getEndPosition()) && move.getPromotionPiece() != null);
+    }
+
+    private String resign() throws ClientException {
+        String confirmation = prompter.prompt("Are you sure you want to resign? (yes/no): ");
+        if (confirmation == null) {
+            return "";
+        }
+        String normalized = confirmation.strip().toLowerCase(Locale.ROOT);
+        if (!"yes".equals(normalized) && !"y".equals(normalized)) {
+            return "Resignation cancelled.";
+        }
+        int gameID;
+        String authToken;
+        synchronized (stateLock) {
+            gameID = activeGameID;
+            authToken = session == null ? null : session.authToken();
+        }
+        facade.resignGame(gameID, authToken);
+        return "";
+    }
+
     private String leave() throws ClientException {
         int gameToLeave;
         String authToken;
@@ -302,6 +474,36 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
             facade.disconnectGame();
         }
         return "Left the game and returned to the lobby.";
+    }
+
+    private ChessPosition parseSquare(String text) throws ClientException {
+        String trimmed = text == null ? "" : text.strip().toLowerCase(Locale.ROOT);
+        if (trimmed.length() == 2) {
+            char file = trimmed.charAt(0);
+            char rank = trimmed.charAt(1);
+            if (file >= 'a' && file <= 'h' && rank >= '1' && rank <= '8') {
+                return new ChessPosition(rank - '0', file - 'a' + 1);
+            }
+        }
+        throw new ClientException(ClientException.Kind.BAD_REQUEST,
+                "Enter a board square from a1 to h8 (for example, e2).");
+    }
+
+    private PieceType parsePromotionPiece(String text) throws ClientException {
+        String normalized = text == null ? "" : text.strip().toLowerCase(Locale.ROOT);
+        return switch (normalized) {
+            case "queen", "q" -> PieceType.QUEEN;
+            case "rook", "r" -> PieceType.ROOK;
+            case "bishop", "b" -> PieceType.BISHOP;
+            case "knight", "n" -> PieceType.KNIGHT;
+            default -> throw new ClientException(ClientException.Kind.BAD_REQUEST,
+                    "Choose queen, rook, bishop, or knight for promotion.");
+        };
+    }
+
+    private String formatSquare(ChessPosition position) {
+        char file = (char) ('a' + position.getColumn() - 1);
+        return "" + file + position.getRow();
     }
 
     private int parseGameNumber(String gameNumber) throws ClientException {
@@ -329,19 +531,6 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
         }
         return new ClientException(ClientException.Kind.SERVER_ERROR,
                 "Unable to load that game right now. Please try again.");
-    }
-
-    private String handleAsyncServerErrorLocked(String rawError) {
-        String lower = rawError == null ? "" : rawError.toLowerCase(Locale.ROOT);
-        if (lower.contains("unauthorized")) {
-            clearActiveGameLocked();
-            session = null;
-            listedGames = null;
-            state = State.SIGNED_OUT;
-            facade.disconnectGame();
-            return "Your session expired. Please log in and try again.";
-        }
-        return translateGameplayError(lower);
     }
 
     private String translateGameplayError(String lower) {

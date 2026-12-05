@@ -17,6 +17,10 @@ public record Command(Type type, List<String> arguments) {
         LIST("list", "Show games and their players."),
         PLAY("play <game number> <white|black>", "Join a listed game as a player.", "Game number", "Color"),
         OBSERVE("observe <game number>", "Observe a listed game live.", "Game number"),
+        REDRAW("redraw", "Redraw the chess board."),
+        HIGHLIGHT("highlight <square>", "Highlight legal moves for a piece.", "Square"),
+        MOVE("move <from> <to> [promotion]", "Make a chess move (e.g., move e2 e4).", "From square", "To square"),
+        RESIGN("resign", "Forfeit the game after confirmation."),
         LEAVE("leave", "Leave the game and return to the lobby.");
 
         private final String usage;
@@ -39,6 +43,10 @@ public record Command(Type type, List<String> arguments) {
 
         public List<String> fields() {
             return fields;
+        }
+
+        public int maxArguments() {
+            return this == MOVE ? 3 : fields.size();
         }
     }
 }

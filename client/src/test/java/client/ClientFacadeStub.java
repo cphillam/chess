@@ -2,8 +2,11 @@ package client;
 
 import chess.ChessGame;
 import chess.ChessMove;
+import chess.InvalidMoveException;
 import model.AuthData;
+import websocket.messages.ErrorMessage;
 import websocket.messages.LoadGameMessage;
+import websocket.messages.NotificationMessage;
 import websocket.messages.ServerMessage;
 
 import java.util.ArrayList;
@@ -89,6 +92,20 @@ class ClientFacadeStub extends ServerFacade {
     public void makeMove(int gameID, ChessMove move, String authToken) throws ClientException {
         sentMoves.add(new GameMove(gameID, move, authToken));
         failWebSocketIfRequested();
+        if (activeObserver != null) {
+            if (gameToLoad.isGameOver()) {
+                activeObserver.notify(new ErrorMessage("Error: The game is already over"));
+                return;
+            }
+            try {
+                ChessGame updated = new ChessGame(gameToLoad);
+                updated.makeMove(move);
+                gameToLoad = updated;
+                activeObserver.notify(new LoadGameMessage(new ChessGame(gameToLoad)));
+            } catch (InvalidMoveException exception) {
+                activeObserver.notify(new ErrorMessage("Error: Invalid move - " + exception.getMessage()));
+            }
+        }
     }
 
     @Override
@@ -101,6 +118,14 @@ class ClientFacadeStub extends ServerFacade {
     public void resignGame(int gameID, String authToken) throws ClientException {
         resignedGames.add(new GameResign(gameID, authToken));
         failWebSocketIfRequested();
+        if (activeObserver != null) {
+            if (gameToLoad.isGameOver()) {
+                activeObserver.notify(new ErrorMessage("Error: Cannot resign because the game is already over"));
+            } else {
+                gameToLoad.setGameOver(true);
+                activeObserver.notify(new NotificationMessage("Player resigned the game."));
+            }
+        }
     }
 
     @Override

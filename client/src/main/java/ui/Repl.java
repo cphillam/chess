@@ -28,6 +28,7 @@ public class Repl {
 
     public void run() {
         handler.setAsyncOutput(this::printAsync);
+        handler.setPrompter(prompt -> readLine(prompt, true));
         printlnSync("Welcome to 240 Chess! Type help to see available commands.");
         while (true) {
             String line = readLine(handler.prompt(), false);
@@ -45,7 +46,7 @@ public class Repl {
                 continue;
             }
             if (!handler.availableCommands().contains(command.type())) {
-                printlnSync("That command is unavailable here. Type help to see available commands.");
+                printlnSync(handler.unavailableCommandMessage(command.type()));
                 continue;
             }
             if (command.type() == Command.Type.QUIT) {
@@ -163,6 +164,11 @@ public class Repl {
     }
 
     @FunctionalInterface
+    public interface Prompter {
+        String prompt(String label);
+    }
+
+    @FunctionalInterface
     public interface CommandHandler {
         String execute(Command command) throws ClientException;
 
@@ -170,11 +176,18 @@ public class Repl {
             return List.of(Command.Type.values());
         }
 
+        default String unavailableCommandMessage(Command.Type type) {
+            return "That command is unavailable here. Type help to see available commands.";
+        }
+
         default String prompt() {
             return "chess> ";
         }
 
         default void setAsyncOutput(Consumer<String> asyncOutput) {
+        }
+
+        default void setPrompter(Prompter prompter) {
         }
 
         default void exit() {
