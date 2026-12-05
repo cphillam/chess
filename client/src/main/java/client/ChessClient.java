@@ -6,6 +6,7 @@ import chess.ChessMove;
 import chess.ChessPiece;
 import chess.ChessPiece.PieceType;
 import chess.ChessPosition;
+import client.GameplaySupport.PendingGameConnect;
 import model.AuthData;
 import ui.BoardRenderer;
 import ui.LobbyRenderer;
@@ -15,16 +16,11 @@ import websocket.messages.LoadGameMessage;
 import websocket.messages.NotificationMessage;
 import websocket.messages.ServerMessage;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 
 public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
@@ -34,8 +30,6 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
         IN_GAME,
         QUIT
     }
-
-    private static final long INITIAL_GAME_TIMEOUT_MS = 3000L;
 
     private final ServerFacade facade;
     private final Object stateLock = new Object();
@@ -157,23 +151,11 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
                 currentGame = load.getGame();
                 toPrint = BoardRenderer.render(currentGame.getBoard(), perspective);
             } else if (message instanceof NotificationMessage notification) {
-                toPrint = sanitizeServerNotification(notification.getMessage());
-                if (currentGame != null && toPrint.toLowerCase(Locale.ROOT).endsWith("resigned the game.")) {
-                    currentGame.setGameOver(true);
-                }
+                toPrint = handleNotificationLocked(notification);
             } else if (message instanceof ErrorMessage error) {
-                String raw = error.getErrorMessage();
-                String lower = raw == null ? "" : raw.toLowerCase(Locale.ROOT);
-                if (lower.contains("unauthorized")) {
-                    clearActiveGameLocked();
-                    session = null;
-                    listedGames = null;
-                    state = State.SIGNED_OUT;
-                    disconnectAfterError = true;
-                    toPrint = "Your session expired. Please log in and try again.";
-                } else {
-                    toPrint = translateGameplayError(lower);
-                }
+                boolean expired = isUnauthorizedError(error.getErrorMessage());
+                disconnectAfterError = expired;
+                toPrint = handleErrorLocked(error.getErrorMessage(), expired);
             }
         }
         if (disconnectAfterError) {
@@ -182,6 +164,30 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
         if (toPrint != null && !toPrint.isBlank()) {
             asyncOutput.accept(toPrint);
         }
+    }
+
+    private String handleNotificationLocked(NotificationMessage notification) {
+        String text = GameplaySupport.sanitizeNotification(notification.getMessage());
+        if (currentGame != null && text.toLowerCase(Locale.ROOT).endsWith("resigned the game.")) {
+            currentGame.setGameOver(true);
+        }
+        return text;
+    }
+
+    private boolean isUnauthorizedError(String raw) {
+        return raw != null && raw.toLowerCase(Locale.ROOT).contains("unauthorized");
+    }
+
+    private String handleErrorLocked(String raw, boolean expired) {
+        if (expired) {
+            clearActiveGameLocked();
+            session = null;
+            listedGames = null;
+            state = State.SIGNED_OUT;
+            return "Your session expired. Please log in and try again.";
+        }
+        String lower = raw == null ? "" : raw.toLowerCase(Locale.ROOT);
+        return GameplaySupport.translateGameplayError(lower);
     }
 
     @Override
@@ -334,7 +340,7 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
         }
         facade.disconnectGame();
         if (initial instanceof ErrorMessage error) {
-            throw translateConnectError(error.getErrorMessage());
+            throw GameplaySupport.translateConnectError(error.getErrorMessage());
         }
         throw new ClientException(ClientException.Kind.CONNECTION_ERROR,
                 asObserver
@@ -356,7 +362,7 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
     }
 
     private String highlightMoves(String squareText) throws ClientException {
-        ChessPosition selected = parseSquare(squareText);
+        ChessPosition selected = GameplaySupport.parseSquare(squareText);
         ChessGame snapshot;
         TeamColor view;
         synchronized (stateLock) {
@@ -368,7 +374,7 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
         }
         if (snapshot.getBoard().getPiece(selected) == null) {
             throw new ClientException(ClientException.Kind.BAD_REQUEST,
-                    "There is no piece on " + formatSquare(selected) + ".");
+                    "There is no piece on " + GameplaySupport.formatSquare(selected) + ".");
         }
         Collection<ChessMove> legalMoves = snapshot.validMoves(selected);
         Set<ChessPosition> destinations = new HashSet<>();
@@ -381,8 +387,8 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
     }
 
     private String makeMove(List<String> arguments) throws ClientException {
-        ChessPosition start = parseSquare(arguments.get(0));
-        ChessPosition end = parseSquare(arguments.get(1));
+        ChessPosition start = GameplaySupport.parseSquare(arguments.get(0));
+        ChessPosition end = GameplaySupport.parseSquare(arguments.get(1));
         ChessGame snapshot;
         int gameID;
         String authToken;
@@ -397,7 +403,7 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
             if (choice == null) {
                 return "";
             }
-            promotion = parsePromotionPiece(choice);
+            promotion = GameplaySupport.parsePromotionPiece(choice);
         }
         facade.makeMove(gameID, new ChessMove(start, end, promotion), authToken);
         return "";
@@ -409,7 +415,7 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
         if (arguments.size() < 3) {
             return null;
         }
-        PieceType promotion = parsePromotionPiece(arguments.get(2));
+        PieceType promotion = GameplaySupport.parsePromotionPiece(arguments.get(2));
         ChessPiece moving = snapshot == null || snapshot.getBoard() == null
                 ? null
                 : snapshot.getBoard().getPiece(start);
@@ -426,7 +432,9 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
             return false;
         }
         ChessPiece moving = snapshot.getBoard().getPiece(start);
-        if (moving == null || moving.getPieceType() != PieceType.PAWN || moving.getTeamColor() != snapshot.getTeamTurn()) {
+        if (moving == null
+                || moving.getPieceType() != PieceType.PAWN
+                || moving.getTeamColor() != snapshot.getTeamTurn()) {
             return false;
         }
         Collection<ChessMove> legalMoves = snapshot.validMoves(start);
@@ -476,41 +484,12 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
         return "Left the game and returned to the lobby.";
     }
 
-    private ChessPosition parseSquare(String text) throws ClientException {
-        String trimmed = text == null ? "" : text.strip().toLowerCase(Locale.ROOT);
-        if (trimmed.length() == 2) {
-            char file = trimmed.charAt(0);
-            char rank = trimmed.charAt(1);
-            if (file >= 'a' && file <= 'h' && rank >= '1' && rank <= '8') {
-                return new ChessPosition(rank - '0', file - 'a' + 1);
-            }
-        }
-        throw new ClientException(ClientException.Kind.BAD_REQUEST,
-                "Enter a board square from a1 to h8 (for example, e2).");
-    }
-
-    private PieceType parsePromotionPiece(String text) throws ClientException {
-        String normalized = text == null ? "" : text.strip().toLowerCase(Locale.ROOT);
-        return switch (normalized) {
-            case "queen", "q" -> PieceType.QUEEN;
-            case "rook", "r" -> PieceType.ROOK;
-            case "bishop", "b" -> PieceType.BISHOP;
-            case "knight", "n" -> PieceType.KNIGHT;
-            default -> throw new ClientException(ClientException.Kind.BAD_REQUEST,
-                    "Choose queen, rook, bishop, or knight for promotion.");
-        };
-    }
-
-    private String formatSquare(ChessPosition position) {
-        char file = (char) ('a' + position.getColumn() - 1);
-        return "" + file + position.getRow();
-    }
-
     private int parseGameNumber(String gameNumber) throws ClientException {
         try {
             return Integer.parseInt(gameNumber.strip());
         } catch (NumberFormatException exception) {
-            throw new ClientException(ClientException.Kind.BAD_REQUEST, "Enter a whole game number from the latest list.");
+            throw new ClientException(ClientException.Kind.BAD_REQUEST,
+                    "Enter a whole game number from the latest list.");
         }
     }
 
@@ -518,48 +497,6 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
         synchronized (stateLock) {
             pendingConnect = null;
         }
-    }
-
-    private ClientException translateConnectError(String rawError) {
-        String lower = rawError == null ? "" : rawError.toLowerCase(Locale.ROOT);
-        if (lower.contains("unauthorized")) {
-            return new ClientException(ClientException.Kind.UNAUTHORIZED, "Please log in and try again.");
-        }
-        if (lower.contains("game not found")) {
-            return new ClientException(ClientException.Kind.BAD_REQUEST,
-                    "That game is no longer available. Run list to refresh the game list.");
-        }
-        return new ClientException(ClientException.Kind.SERVER_ERROR,
-                "Unable to load that game right now. Please try again.");
-    }
-
-    private String translateGameplayError(String lower) {
-        if (lower.contains("not your turn")) {
-            return "It is not your turn.";
-        }
-        if (lower.contains("opponent's piece")) {
-            return "You can only move your own pieces.";
-        }
-        if (lower.contains("no piece at start")) {
-            return "There is no piece on that starting square.";
-        }
-        if (lower.contains("already over")) {
-            return "The game is already over.";
-        }
-        if (lower.contains("observers cannot")) {
-            return "Observers cannot perform player actions.";
-        }
-        if (lower.contains("not legal") || lower.contains("invalid move") || lower.contains("promotion")) {
-            return "That move is not legal.";
-        }
-        return "The server rejected that action. Type help to see available commands.";
-    }
-
-    private String sanitizeServerNotification(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "";
-        }
-        return raw.strip();
     }
 
     private void clearActiveGameLocked() {
@@ -607,44 +544,6 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
     boolean isObserving() {
         synchronized (stateLock) {
             return observing;
-        }
-    }
-
-    private static final class PendingGameConnect {
-        private final CompletableFuture<ServerMessage> initial = new CompletableFuture<>();
-        private final List<String> notifications = new ArrayList<>();
-
-        void accept(ServerMessage message) {
-            if (message instanceof LoadGameMessage || message instanceof ErrorMessage) {
-                initial.complete(message);
-            } else if (message instanceof NotificationMessage note && note.getMessage() != null) {
-                String trimmed = note.getMessage().strip();
-                if (!trimmed.isEmpty()) {
-                    notifications.add(trimmed);
-                }
-            }
-        }
-
-        void disconnect() {
-            initial.complete(null);
-        }
-
-        ServerMessage awaitInitialMessage() {
-            try {
-                return initial.get(INITIAL_GAME_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException exception) {
-                Thread.currentThread().interrupt();
-                return null;
-            } catch (ExecutionException | TimeoutException exception) {
-                return null;
-            }
-        }
-
-        String appendQueuedNotifications(String base) {
-            if (notifications.isEmpty()) {
-                return base;
-            }
-            return base + System.lineSeparator() + String.join(System.lineSeparator(), notifications);
         }
     }
 }

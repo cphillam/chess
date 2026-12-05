@@ -22,10 +22,12 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 abstract class ServerFacadeTestSupport {
     protected static URI serverURL;
@@ -63,6 +65,17 @@ abstract class ServerFacadeTestSupport {
     protected void joinAsPlayer(int gameID, String color, String token) throws Exception {
         String body = new Gson().toJson(Map.of("gameID", gameID, "playerColor", color));
         assertEquals(200, request("PUT", "/game", body, token).statusCode(), "Unable to prepare an occupied player seat");
+    }
+
+    protected void awaitCondition(BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 3000L;
+        while (System.currentTimeMillis() < deadline) {
+            if (condition.getAsBoolean()) {
+                return;
+            }
+            Thread.sleep(20L);
+        }
+        assertTrue(condition.getAsBoolean(), "Timed out waiting for live WebSocket update");
     }
 
     private HttpResponse<String> request(String method, String path, String body, String token) throws Exception {

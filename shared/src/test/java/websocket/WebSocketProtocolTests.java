@@ -142,7 +142,9 @@ public class WebSocketProtocolTests {
             "{\"commandType\":\"CONNECT\",\"authToken\":\"tok\",\"gameID\":\"1\"}",
             "{\"commandType\":\"CONNECT\",\"authToken\":\"tok\",\"gameID\":1.5}",
             "{\"commandType\":\"CONNECT\",\"authToken\":\"tok\",\"gameID\":4294967297}",
-            "{\"commandType\":\"MAKE_MOVE\",\"authToken\":\"tok\",\"gameID\":1,\"move\":{\"startPosition\":{\"row\":7,\"column\":1},\"endPosition\":{\"row\":8,\"column\":1},\"promotionPiece\":\"BOGUS\"}}",
+            "{\"commandType\":\"MAKE_MOVE\",\"authToken\":\"tok\",\"gameID\":1,\"move\":"
+                    + "{\"startPosition\":{\"row\":7,\"column\":1},"
+                    + "\"endPosition\":{\"row\":8,\"column\":1},\"promotionPiece\":\"BOGUS\"}}",
             "{\"commandType\":\"CONNECT\",\"authToken\":\"tok\",\"gameID\":1} {}",
             "{commandType:\"CONNECT\"}"
     })

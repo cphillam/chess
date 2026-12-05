@@ -66,17 +66,8 @@ public class WebSocketLeaveTests {
         TestWsClient white = TestWsClient.joinSession(wsUri, openClients, "tok-white", gameID);
         TestWsClient black = TestWsClient.joinSession(wsUri, openClients, "tok-black", gameID, white);
         TestWsClient observer = TestWsClient.joinSession(wsUri, openClients, "tok-obs", gameID, white, black);
+        playOpeningMove(gameID, white, black, observer);
 
-        // Make one move so mid-game state is verified across leave + rejoin
-        ChessMove e2e4 = new ChessMove(new ChessPosition(2, 5), new ChessPosition(4, 5), null);
-        white.sendCommand(new MakeMoveCommand("tok-white", gameID, e2e4));
-        white.awaitMessage(LoadGameMessage.class);
-        black.awaitMessage(LoadGameMessage.class);
-        black.awaitMessage(NotificationMessage.class);
-        observer.awaitMessage(LoadGameMessage.class);
-        observer.awaitMessage(NotificationMessage.class);
-
-        // Observer leaves: neither seat cleared, remaining players notified, observer gets nothing
         observer.sendCommand(new UserGameCommand(CommandType.LEAVE, "tok-obs", gameID));
         NotificationMessage whiteSawObsLeave = white.awaitMessage(NotificationMessage.class);
         NotificationMessage blackSawObsLeave = black.awaitMessage(NotificationMessage.class);
@@ -86,22 +77,16 @@ public class WebSocketLeaveTests {
         assertEquals("alice", gameDAO.getGame(gameID).whiteUsername());
         assertEquals("bob", gameDAO.getGame(gameID).blackUsername());
 
-        // Black player leaves: black seat freed, board preserved, white notified, observer & black silent
         black.sendCommand(new UserGameCommand(CommandType.LEAVE, "tok-black", gameID));
-        NotificationMessage whiteSawBlackLeave = white.awaitMessage(NotificationMessage.class);
-        assertTrue(whiteSawBlackLeave.getMessage().contains("bob"));
+        assertTrue(white.awaitMessage(NotificationMessage.class).getMessage().contains("bob"));
         assertNull(black.pollUnexpected());
         assertNull(observer.pollUnexpected());
         assertEquals("alice", gameDAO.getGame(gameID).whiteUsername());
         assertNull(gameDAO.getGame(gameID).blackUsername());
         assertEquals(TeamColor.BLACK, gameDAO.getGame(gameID).game().getTeamTurn());
 
-        // Replacement joins BLACK via service/HTTP, connects, and plays Black's turn; departed clients receive nothing
         gameService.joinGame(new JoinGameRequest("BLACK", gameID), "tok-replacement");
         TestWsClient replacement = TestWsClient.joinSession(wsUri, openClients, "tok-replacement", gameID, white);
-        assertNull(black.pollUnexpected());
-        assertNull(observer.pollUnexpected());
-
         ChessMove e7e5 = new ChessMove(new ChessPosition(7, 5), new ChessPosition(5, 5), null);
         replacement.sendCommand(new MakeMoveCommand("tok-replacement", gameID, e7e5));
         replacement.awaitMessage(LoadGameMessage.class);
@@ -109,6 +94,17 @@ public class WebSocketLeaveTests {
         white.awaitMessage(NotificationMessage.class);
         assertNull(black.pollUnexpected());
         assertNull(observer.pollUnexpected());
+    }
+
+    private void playOpeningMove(int gameID, TestWsClient white, TestWsClient black, TestWsClient observer)
+            throws Exception {
+        ChessMove e2e4 = new ChessMove(new ChessPosition(2, 5), new ChessPosition(4, 5), null);
+        white.sendCommand(new MakeMoveCommand("tok-white", gameID, e2e4));
+        white.awaitMessage(LoadGameMessage.class);
+        black.awaitMessage(LoadGameMessage.class);
+        black.awaitMessage(NotificationMessage.class);
+        observer.awaitMessage(LoadGameMessage.class);
+        observer.awaitMessage(NotificationMessage.class);
     }
 
     @Test

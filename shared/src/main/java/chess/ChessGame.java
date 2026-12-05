@@ -316,18 +316,8 @@ public class ChessGame {
         board.addPiece(move.getEndPosition(), placedPiece);
         board.addPiece(move.getStartPosition(), null);
 
-        // Handle castling rook movement
         if (isCastleMove(piece, move)) {
-            int row = move.getStartPosition().getRow();
-            if (move.getEndPosition().getColumn() == 3) {
-                ChessPiece rook = board.getPiece(new ChessPosition(row, 1));
-                board.addPiece(new ChessPosition(row, 4), rook);
-                board.addPiece(new ChessPosition(row, 1), null);
-            } else if (move.getEndPosition().getColumn() == 7) {
-                ChessPiece rook = board.getPiece(new ChessPosition(row, 8));
-                board.addPiece(new ChessPosition(row, 6), rook);
-                board.addPiece(new ChessPosition(row, 8), null);
-            }
+            applyCastlingRookMove(move);
         }
 
         // Handle en passant captured pawn removal
@@ -343,6 +333,19 @@ public class ChessGame {
         this.lastMovedPiece = piece;
 
         currentTurn = (currentTurn == TeamColor.WHITE) ? TeamColor.BLACK : TeamColor.WHITE;
+    }
+
+    private void applyCastlingRookMove(ChessMove move) {
+        int row = move.getStartPosition().getRow();
+        if (move.getEndPosition().getColumn() == 3) {
+            ChessPiece rook = board.getPiece(new ChessPosition(row, 1));
+            board.addPiece(new ChessPosition(row, 4), rook);
+            board.addPiece(new ChessPosition(row, 1), null);
+        } else if (move.getEndPosition().getColumn() == 7) {
+            ChessPiece rook = board.getPiece(new ChessPosition(row, 8));
+            board.addPiece(new ChessPosition(row, 6), rook);
+            board.addPiece(new ChessPosition(row, 8), null);
+        }
     }
 
     private void updateMovedFlags(ChessPiece piece, ChessMove move) {

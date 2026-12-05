@@ -23,8 +23,6 @@ import service.GameService;
 import service.JoinGameRequest;
 import service.UserService;
 import websocket.commands.MakeMoveCommand;
-import websocket.commands.UserGameCommand;
-import websocket.commands.UserGameCommand.CommandType;
 import websocket.messages.ErrorMessage;
 import websocket.messages.LoadGameMessage;
 import websocket.messages.NotificationMessage;
@@ -111,8 +109,7 @@ public class WebSocketGameStatusAndPersistenceTests {
     }
 
     @Test
-    public void promotionCheckmateAndStalemateEmitSingleTerminalNotificationsAndMarkGameOver() throws Exception {
-        // Promotion checkmate (back-rank queen promotion with unoccupied Black seat to verify null-safe formatting)
+    public void promotionCheckmateEmitsSingleTerminalNotificationAndMarksGameOver() throws Exception {
         ChessBoard mateBoard = new ChessBoard();
         mateBoard.addPiece(new ChessPosition(6, 5), new ChessPiece(TeamColor.WHITE, PieceType.KING));
         mateBoard.addPiece(new ChessPosition(8, 5), new ChessPiece(TeamColor.BLACK, PieceType.KING));
@@ -138,8 +135,10 @@ public class WebSocketGameStatusAndPersistenceTests {
         observer.awaitMessage(NotificationMessage.class);
         assertEquals(mateNote.getMessage(), observer.awaitMessage(NotificationMessage.class).getMessage());
         assertNull(observer.pollUnexpected());
+    }
 
-        // Stalemate game
+    @Test
+    public void stalemateEmitsSingleTerminalNotificationAndMarksGameOver() throws Exception {
         ChessBoard staleBoard = new ChessBoard();
         staleBoard.addPiece(new ChessPosition(1, 8), new ChessPiece(TeamColor.WHITE, PieceType.KING));
         staleBoard.addPiece(new ChessPosition(2, 6), new ChessPiece(TeamColor.BLACK, PieceType.KING));

@@ -76,8 +76,7 @@ public class ClientGameplayTests {
     }
 
     @Test
-    public void highlightRespectsPinsCastlingAndEnPassant() throws Exception {
-        // Set up en passant + White kingside castling + pinned d2 pawn
+    public void highlightRespectsPinnedPiecesAndCastling() throws Exception {
         ChessGame tactical = new ChessGame();
         ChessBoard board = new ChessBoard();
         board.addPiece(new ChessPosition(1, 5), new ChessPiece(TeamColor.WHITE, PieceType.KING));
@@ -90,14 +89,12 @@ public class ClientGameplayTests {
 
         client.execute(new Command(Command.Type.PLAY, List.of("1", "white")));
 
-        // e2 rook is pinned along the e-file by Black's e8 rook, so it can only move along column 5
         String pinnedRook = client.execute(new Command(Command.Type.HIGHLIGHT, List.of("e2")));
         Set<ChessPosition> eFileMoves = Set.of(
                 new ChessPosition(3, 5), new ChessPosition(4, 5), new ChessPosition(5, 5),
                 new ChessPosition(6, 5), new ChessPosition(7, 5), new ChessPosition(8, 5));
         assertEquals(BoardRenderer.render(board, TeamColor.WHITE, new ChessPosition(2, 5), eFileMoves), pinnedRook);
 
-        // White king on e1 can castle kingside to g1
         String castlingKing = client.execute(new Command(Command.Type.HIGHLIGHT, List.of("e1")));
         assertEquals(BoardRenderer.render(
                 board,
@@ -106,20 +103,20 @@ public class ClientGameplayTests {
                 Set.of(
                         new ChessPosition(1, 4), new ChessPosition(1, 6), new ChessPosition(1, 7),
                         new ChessPosition(2, 4), new ChessPosition(2, 6))), castlingKing);
+    }
 
-        // En passant: after White e2-e4, Black a7-a6, White e4-e5, Black d7-d5, highlighting e5 includes d6
+    @Test
+    public void highlightIncludesEnPassantCaptureTarget() throws Exception {
         ChessGame enPassantGame = new ChessGame();
         enPassantGame.makeMove(new ChessMove(new ChessPosition(2, 5), new ChessPosition(4, 5), null));
         enPassantGame.makeMove(new ChessMove(new ChessPosition(7, 1), new ChessPosition(6, 1), null));
         enPassantGame.makeMove(new ChessMove(new ChessPosition(4, 5), new ChessPosition(5, 5), null));
         enPassantGame.makeMove(new ChessMove(new ChessPosition(7, 4), new ChessPosition(5, 4), null));
         facade.gameToLoad = enPassantGame;
-        ChessClient epClient = new ChessClient(facade);
-        epClient.execute(new Command(Command.Type.LOGIN, List.of("Alice", "secret")));
-        epClient.execute(new Command(Command.Type.LIST, List.of()));
-        epClient.execute(new Command(Command.Type.PLAY, List.of("1", "white")));
 
-        String epHighlighted = epClient.execute(new Command(Command.Type.HIGHLIGHT, List.of("e5")));
+        client.execute(new Command(Command.Type.PLAY, List.of("1", "white")));
+        String epHighlighted = client.execute(new Command(Command.Type.HIGHLIGHT, List.of("e5")));
+
         assertEquals(BoardRenderer.render(
                 enPassantGame.getBoard(),
                 TeamColor.WHITE,
