@@ -13,7 +13,7 @@ public class ClientMain {
                 new PrintWriter(System.out, true, StandardCharsets.UTF_8));
     }
 
-    static void run(String[] args, Reader input, PrintWriter output) {
+    public static void run(String[] args, Reader input, PrintWriter output) {
         if (args.length > 1) {
             output.println("Usage: ClientMain [server URL]");
             output.flush();

@@ -1,5 +1,12 @@
-package client;
+package client.gameplay;
 
+import client.ChessClient;
+import client.ClientException;
+import client.ClientMain;
+import client.Command;
+import client.GameSummary;
+import client.ServerFacade;
+import client.ServerFacadeTestSupport;
 import model.AuthData;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -20,7 +27,8 @@ public class ClientPlayIntegrationTests extends ServerFacadeTestSupport {
         AuthData owner = facade.register("owner", "secret", "owner@example.com");
         int gameID = facade.createGame("Final", owner.authToken());
 
-        String output = run("register player secret player@example.com\nlist\nplay 1 " + color + "\nhelp\nleave\nlogout\nquit\n");
+        String output = run("register player secret player@example.com\nlist\nplay 1 "
+                + color + "\nhelp\nleave\nlogout\nquit\n");
 
         assertTrue(output.contains("Playing game 1 as " + label + "."));
         String plain = output.replaceAll("\u001b\\[[0-9;]*m", "");
@@ -30,12 +38,12 @@ public class ClientPlayIntegrationTests extends ServerFacadeTestSupport {
         assertTrue(output.contains("You are signed out."));
         assertFalse(output.contains("gameID"));
         assertFalse(output.contains("authToken"));
-        // Phase 6 LEAVE removes the departing player's seat so another player can claim it
         assertEquals(List.of(new GameSummary(gameID, null, null, "Final")), facade.listGames(owner.authToken()));
     }
 
     @Test
-    public void anOccupiedSeatFailureCanBeFollowedByJoiningTheOtherColorAndStayingOccupiedWhileInGame() throws Exception {
+    public void anOccupiedSeatFailureCanBeFollowedByJoiningTheOtherColorAndStayingOccupiedWhileInGame()
+            throws Exception {
         AuthData owner = facade.register("owner", "secret", "owner@example.com");
         int gameID = facade.createGame("Final", owner.authToken());
         facade.joinGame(gameID, "WHITE", owner.authToken());

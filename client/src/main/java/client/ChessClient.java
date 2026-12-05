@@ -3,9 +3,6 @@ package client;
 import chess.ChessGame;
 import chess.ChessGame.TeamColor;
 import chess.ChessMove;
-import chess.ChessPiece;
-import chess.ChessPiece.PieceType;
-import chess.ChessPosition;
 import client.GameplaySupport.PendingGameConnect;
 import model.AuthData;
 import ui.BoardRenderer;
@@ -16,11 +13,8 @@ import websocket.messages.LoadGameMessage;
 import websocket.messages.NotificationMessage;
 import websocket.messages.ServerMessage;
 
-import java.util.Collection;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.function.Consumer;
 
 public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
@@ -349,46 +343,25 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
     }
 
     private String redrawBoard() throws ClientException {
-        ChessGame snapshot;
-        TeamColor view;
-        synchronized (stateLock) {
-            if (currentGame == null) {
-                throw new ClientException(ClientException.Kind.BAD_REQUEST, "No active game board is loaded.");
-            }
-            snapshot = new ChessGame(currentGame);
-            view = perspective;
-        }
-        return BoardRenderer.render(snapshot.getBoard(), view);
+        BoardView current = currentBoardView();
+        return BoardRenderer.render(current.game().getBoard(), current.perspective());
     }
 
     private String highlightMoves(String squareText) throws ClientException {
-        ChessPosition selected = GameplaySupport.parseSquare(squareText);
-        ChessGame snapshot;
-        TeamColor view;
+        BoardView current = currentBoardView();
+        return GameplaySupport.renderHighlightedBoard(current.game(), current.perspective(), squareText);
+    }
+
+    private BoardView currentBoardView() throws ClientException {
         synchronized (stateLock) {
             if (currentGame == null) {
                 throw new ClientException(ClientException.Kind.BAD_REQUEST, "No active game board is loaded.");
             }
-            snapshot = new ChessGame(currentGame);
-            view = perspective;
+            return new BoardView(new ChessGame(currentGame), perspective);
         }
-        if (snapshot.getBoard().getPiece(selected) == null) {
-            throw new ClientException(ClientException.Kind.BAD_REQUEST,
-                    "There is no piece on " + GameplaySupport.formatSquare(selected) + ".");
-        }
-        Collection<ChessMove> legalMoves = snapshot.validMoves(selected);
-        Set<ChessPosition> destinations = new HashSet<>();
-        if (legalMoves != null) {
-            for (ChessMove move : legalMoves) {
-                destinations.add(move.getEndPosition());
-            }
-        }
-        return BoardRenderer.render(snapshot.getBoard(), view, selected, destinations);
     }
 
     private String makeMove(List<String> arguments) throws ClientException {
-        ChessPosition start = GameplaySupport.parseSquare(arguments.get(0));
-        ChessPosition end = GameplaySupport.parseSquare(arguments.get(1));
         ChessGame snapshot;
         int gameID;
         String authToken;
@@ -397,49 +370,11 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
             gameID = activeGameID;
             authToken = session == null ? null : session.authToken();
         }
-        PieceType promotion = resolvePromotionPiece(arguments, snapshot, start, end);
-        if (promotion == null && arguments.size() == 2 && requiresInteractivePromotion(snapshot, start, end)) {
-            String choice = prompter.prompt("Promotion piece (queen/rook/bishop/knight): ");
-            if (choice == null) {
-                return "";
-            }
-            promotion = GameplaySupport.parsePromotionPiece(choice);
+        ChessMove move = GameplaySupport.buildMove(arguments, snapshot, prompter);
+        if (move != null) {
+            facade.makeMove(gameID, move, authToken);
         }
-        facade.makeMove(gameID, new ChessMove(start, end, promotion), authToken);
         return "";
-    }
-
-    private PieceType resolvePromotionPiece(
-            List<String> arguments, ChessGame snapshot, ChessPosition start, ChessPosition end)
-            throws ClientException {
-        if (arguments.size() < 3) {
-            return null;
-        }
-        PieceType promotion = GameplaySupport.parsePromotionPiece(arguments.get(2));
-        ChessPiece moving = snapshot == null || snapshot.getBoard() == null
-                ? null
-                : snapshot.getBoard().getPiece(start);
-        if ((end.getRow() != 1 && end.getRow() != 8)
-                || (moving != null && moving.getPieceType() != PieceType.PAWN)) {
-            throw new ClientException(ClientException.Kind.BAD_REQUEST,
-                    "Only pawns reaching the back rank can promote.");
-        }
-        return promotion;
-    }
-
-    private boolean requiresInteractivePromotion(ChessGame snapshot, ChessPosition start, ChessPosition end) {
-        if (snapshot == null || snapshot.isGameOver() || snapshot.getBoard() == null) {
-            return false;
-        }
-        ChessPiece moving = snapshot.getBoard().getPiece(start);
-        if (moving == null
-                || moving.getPieceType() != PieceType.PAWN
-                || moving.getTeamColor() != snapshot.getTeamTurn()) {
-            return false;
-        }
-        Collection<ChessMove> legalMoves = snapshot.validMoves(start);
-        return legalMoves != null && legalMoves.stream()
-                .anyMatch(move -> end.equals(move.getEndPosition()) && move.getPromotionPiece() != null);
     }
 
     private String resign() throws ClientException {
@@ -535,15 +470,18 @@ public class ChessClient implements Repl.CommandHandler, ServerMessageObserver {
         state = State.QUIT;
     }
 
-    ChessGame getCurrentGame() {
+    public ChessGame getCurrentGame() {
         synchronized (stateLock) {
             return currentGame;
         }
     }
 
-    boolean isObserving() {
+    public boolean isObserving() {
         synchronized (stateLock) {
             return observing;
         }
+    }
+
+    private record BoardView(ChessGame game, TeamColor perspective) {
     }
 }

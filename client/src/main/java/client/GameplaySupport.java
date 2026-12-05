@@ -1,15 +1,24 @@
 package client;
 
+import chess.ChessGame;
+import chess.ChessGame.TeamColor;
+import chess.ChessMove;
+import chess.ChessPiece;
 import chess.ChessPiece.PieceType;
 import chess.ChessPosition;
+import ui.BoardRenderer;
+import ui.Repl;
 import websocket.messages.ErrorMessage;
 import websocket.messages.LoadGameMessage;
 import websocket.messages.NotificationMessage;
 import websocket.messages.ServerMessage;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -19,6 +28,72 @@ final class GameplaySupport {
     private static final long INITIAL_GAME_TIMEOUT_MS = 3000L;
 
     private GameplaySupport() {
+    }
+
+    static String renderHighlightedBoard(ChessGame snapshot, TeamColor view, String squareText)
+            throws ClientException {
+        ChessPosition selected = parseSquare(squareText);
+        if (snapshot.getBoard().getPiece(selected) == null) {
+            throw new ClientException(ClientException.Kind.BAD_REQUEST,
+                    "There is no piece on " + formatSquare(selected) + ".");
+        }
+        Collection<ChessMove> legalMoves = snapshot.validMoves(selected);
+        Set<ChessPosition> destinations = new HashSet<>();
+        if (legalMoves != null) {
+            for (ChessMove move : legalMoves) {
+                destinations.add(move.getEndPosition());
+            }
+        }
+        return BoardRenderer.render(snapshot.getBoard(), view, selected, destinations);
+    }
+
+    static ChessMove buildMove(List<String> arguments, ChessGame snapshot, Repl.Prompter prompter)
+            throws ClientException {
+        ChessPosition start = parseSquare(arguments.get(0));
+        ChessPosition end = parseSquare(arguments.get(1));
+        PieceType promotion = resolvePromotionPiece(arguments, snapshot, start, end);
+        if (promotion == null && arguments.size() == 2 && requiresInteractivePromotion(snapshot, start, end)) {
+            String choice = prompter.prompt("Promotion piece (queen/rook/bishop/knight): ");
+            if (choice == null) {
+                return null;
+            }
+            promotion = parsePromotionPiece(choice);
+        }
+        return new ChessMove(start, end, promotion);
+    }
+
+    private static PieceType resolvePromotionPiece(
+            List<String> arguments, ChessGame snapshot, ChessPosition start, ChessPosition end)
+            throws ClientException {
+        if (arguments.size() < 3) {
+            return null;
+        }
+        PieceType promotion = parsePromotionPiece(arguments.get(2));
+        ChessPiece moving = snapshot == null || snapshot.getBoard() == null
+                ? null
+                : snapshot.getBoard().getPiece(start);
+        if ((end.getRow() != 1 && end.getRow() != 8)
+                || (moving != null && moving.getPieceType() != PieceType.PAWN)) {
+            throw new ClientException(ClientException.Kind.BAD_REQUEST,
+                    "Only pawns reaching the back rank can promote.");
+        }
+        return promotion;
+    }
+
+    private static boolean requiresInteractivePromotion(
+            ChessGame snapshot, ChessPosition start, ChessPosition end) {
+        if (snapshot == null || snapshot.isGameOver() || snapshot.getBoard() == null) {
+            return false;
+        }
+        ChessPiece moving = snapshot.getBoard().getPiece(start);
+        if (moving == null
+                || moving.getPieceType() != PieceType.PAWN
+                || moving.getTeamColor() != snapshot.getTeamTurn()) {
+            return false;
+        }
+        Collection<ChessMove> legalMoves = snapshot.validMoves(start);
+        return legalMoves != null && legalMoves.stream()
+                .anyMatch(move -> end.equals(move.getEndPosition()) && move.getPromotionPiece() != null);
     }
 
     static ChessPosition parseSquare(String text) throws ClientException {

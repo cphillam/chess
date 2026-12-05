@@ -10,7 +10,7 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
-class RecordingServerObserver implements ServerMessageObserver {
+public class RecordingServerObserver implements ServerMessageObserver {
     private static final long DEFAULT_TIMEOUT_MS = 3000L;
 
     private final BlockingQueue<ServerMessage> messages = new LinkedBlockingQueue<>();
@@ -18,12 +18,12 @@ class RecordingServerObserver implements ServerMessageObserver {
     private final BlockingQueue<Throwable> callbackErrors = new LinkedBlockingQueue<>();
     private final Consumer<ServerMessage> beforeRecord;
 
-    RecordingServerObserver() {
+    public RecordingServerObserver() {
         this(ignored -> {
         });
     }
 
-    RecordingServerObserver(Consumer<ServerMessage> beforeRecord) {
+    public RecordingServerObserver(Consumer<ServerMessage> beforeRecord) {
         this.beforeRecord = beforeRecord;
     }
 
@@ -43,25 +43,25 @@ class RecordingServerObserver implements ServerMessageObserver {
         callbackErrors.add(error);
     }
 
-    <T extends ServerMessage> T awaitMessage(Class<T> expectedType) throws InterruptedException {
+    public <T extends ServerMessage> T awaitMessage(Class<T> expectedType) throws InterruptedException {
         ServerMessage next = messages.poll(DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         assertNotNull(next, "Timed out waiting for " + expectedType.getSimpleName());
         return assertInstanceOf(expectedType, next);
     }
 
-    String awaitDisconnect() throws InterruptedException {
+    public String awaitDisconnect() throws InterruptedException {
         String reason = disconnects.poll(DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         assertNotNull(reason, "Timed out waiting for disconnect notification");
         return reason;
     }
 
-    Throwable awaitCallbackError() throws InterruptedException {
+    public Throwable awaitCallbackError() throws InterruptedException {
         Throwable error = callbackErrors.poll(DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         assertNotNull(error, "Timed out waiting for callback error");
         return error;
     }
 
-    String pollDisconnect(long timeoutMillis) throws InterruptedException {
+    public String pollDisconnect(long timeoutMillis) throws InterruptedException {
         return disconnects.poll(timeoutMillis, TimeUnit.MILLISECONDS);
     }
 }

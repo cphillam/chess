@@ -1,8 +1,13 @@
-package client;
+package client.gameplay;
 
 import chess.ChessGame.TeamColor;
 import chess.ChessPiece.PieceType;
 import chess.ChessPosition;
+import client.ChessClient;
+import client.ClientException;
+import client.Command;
+import client.ServerFacade;
+import client.ServerFacadeTestSupport;
 import org.junit.jupiter.api.Test;
 import server.Server;
 import ui.Repl;

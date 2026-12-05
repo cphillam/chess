@@ -1,7 +1,9 @@
-package client;
+package client.gameplay;
 
 import chess.ChessPiece.PieceType;
 import chess.ChessPosition;
+import client.Command;
+import client.ServerFacadeTestSupport;
 import org.junit.jupiter.api.Test;
 import ui.Repl;
 

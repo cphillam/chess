@@ -29,7 +29,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-abstract class ServerFacadeTestSupport {
+public abstract class ServerFacadeTestSupport {
     protected static URI serverURL;
     protected static ServerFacade facade;
     private static Server server;
@@ -67,7 +67,7 @@ abstract class ServerFacadeTestSupport {
         assertEquals(200, request("PUT", "/game", body, token).statusCode(), "Unable to prepare an occupied player seat");
     }
 
-    protected void awaitCondition(BooleanSupplier condition) throws InterruptedException {
+    public static void awaitCondition(BooleanSupplier condition) throws InterruptedException {
         long deadline = System.currentTimeMillis() + 3000L;
         while (System.currentTimeMillis() < deadline) {
             if (condition.getAsBoolean()) {

@@ -1,5 +1,9 @@
-package client;
+package client.gameplay;
 
+import client.ClientException;
+import client.ClientMain;
+import client.GameSummary;
+import client.ServerFacadeTestSupport;
 import model.AuthData;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -27,8 +31,11 @@ public class ClientObserveIntegrationTests extends ServerFacadeTestSupport {
         List<GameSummary> before = facade.listGames(host.authToken());
         StringWriter transcript = new StringWriter();
 
-        ClientMain.run(new String[]{serverURL.toString()}, new StringReader(
-                "register observer secret observer@example.com\nlist\nobserve 1\nhelp\nleave\nlogout\nquit\n"), new PrintWriter(transcript));
+        ClientMain.run(
+                new String[]{serverURL.toString()},
+                new StringReader("register observer secret observer@example.com\n"
+                        + "list\nobserve 1\nhelp\nleave\nlogout\nquit\n"),
+                new PrintWriter(transcript));
 
         String output = transcript.toString();
         assertTrue(output.contains("Observing game 1. White's perspective."));
